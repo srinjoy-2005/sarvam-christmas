@@ -1,0 +1,66 @@
+# ─── Secrets & API Keys (NEVER commit) ───────────────────────────────────────
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+credentials.json
+google-services.json
+GoogleService-Info.plist
+**/secrets.*
+.npmrc
+
+# ─── Ephemeral Local Media & Caches (per AGENTS.md §4.2) ─────────────────────
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.db
+*.sqlite
+*.sqlite3
+
+# ─── Node / Expo / Mobile ────────────────────────────────────────────────────
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.orig.*
+*.log
+# Uncomment only if you commit prebuilt native folders instead of CNG
+# mobile/ios/
+# mobile/android/
+
+# ─── Python / Backend ────────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ─── OS & Editors ────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
