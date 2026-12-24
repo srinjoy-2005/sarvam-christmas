@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Margin",
+    "slug": "margin-reading-companion",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "margin",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FAF4EB",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.margin.reader"
+    },
+    "android": {
+      "package": "app.margin.reader",
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF4EB"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-asset",
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
