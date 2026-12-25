@@ -30,7 +30,7 @@ MODELS = {
     "gate": "sarvam-prism",
     "intake": "sarvam-105b-conversations",
     "memory_router": "deepseekv4.1-flash-1214",
-    "embeddings": "EmbeddingGemma 2",
+    "embeddings": "embeddinggemma-2",
     "drafter": "glm5.3",
     "critic": "deepseekv4.1-flash-1214",
     "tts": "bulbul:v4-flash",
@@ -276,6 +276,7 @@ async def chat_completion(
     tools: list[dict[str, Any]] | None = None,
     temperature: float = 0.2,
     tool_choice: str | None = None,
+    response_format: dict[str, Any] | None = None,
 ) -> Any:
     """OpenAI-compatible `/v2/chat/completions` wrapper for Sarvam Token Factory."""
     client = _get_openai_client()
@@ -287,4 +288,19 @@ async def chat_completion(
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = tool_choice or "auto"
+    if response_format is not None:
+        kwargs["response_format"] = response_format
     return await client.chat.completions.create(**kwargs)
+
+
+async def create_embedding(text: str, model: str | None = None) -> list[float]:
+    """Generate a 768-dim embedding vector via `EmbeddingGemma 2` (`/v2/embeddings`)."""
+    cleaned = text.strip()
+    if not cleaned:
+        raise ValueError("Cannot embed empty text")
+    client = _get_openai_client()
+    resp = await client.embeddings.create(
+        model=model or MODELS["embeddings"],
+        input=cleaned,
+    )
+    return [float(x) for x in resp.data[0].embedding]

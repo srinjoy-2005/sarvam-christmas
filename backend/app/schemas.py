@@ -68,6 +68,7 @@ class BookMemoryPatch(BaseModel):
     pinned: bool | None = None
     drop_followup_qa: bool | None = None
     tags: list[str] | None = None
+    ai_followup_a: str | None = None
 
 
 class UserMemoryOut(BaseModel):

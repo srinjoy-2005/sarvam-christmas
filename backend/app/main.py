@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import (
+    BackgroundTasks,
     Depends,
     FastAPI,
     File,
@@ -17,6 +18,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.intake import run_intake_turn
+from app.agents.memory import (
+    normalize_tags,
+    reembed_note_background,
+    run_memory_router_background,
+)
 from app.auth import create_access_token, get_current_user_id
 from app.config import get_settings
 from app.db import get_db
@@ -172,6 +178,7 @@ async def bootstrap(
 
 @app.post("/v1/intake/turn", response_model=IntakeTurnResponse)
 async def intake_turn(
+    background_tasks: BackgroundTasks,
     text: str | None = Form(default=None),
     audio: UploadFile | None = File(default=None),
     active_book_id: UUID | None = Form(default=None),
@@ -180,7 +187,7 @@ async def intake_turn(
     user_id: UUID = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ):
-    """Multipart audio (saaras:v4) or text -> Intake Agent + Prism Gate."""
+    """Multipart audio (saaras:v4) or text -> Intake Agent + Prism Gate + async Memory Router."""
     if (text is None or not text.strip()) and audio is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -230,6 +237,14 @@ async def intake_turn(
             idempotency_note_id=effective_note_id,
         )
 
+        if result.created_note_id is not None:
+            background_tasks.add_task(
+                run_memory_router_background,
+                note_id=result.created_note_id,
+                user_id=user_id,
+                book_title=result.active_book.title if result.active_book else None,
+            )
+
         total_latency_ms = int((time.perf_counter() - started) * 1000)
         set_span_attributes(
             root_span,
@@ -275,19 +290,80 @@ async def list_book_notes(
     book_id: UUID,
     max_chapter: int | None = None,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
     """List book_memory cards strictly filtered by chapter <= current_chapter."""
-    raise _not_implemented("M3", f"list notes not wired yet for {book_id}")
+    book = (
+        await db.execute(
+            select(Book).where(Book.id == book_id, Book.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if book is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+
+    # Rule 3 (Anti-Spoiler Lock): never return chapters beyond book.current_chapter
+    effective_max = (
+        min(book.current_chapter, max_chapter)
+        if max_chapter is not None
+        else book.current_chapter
+    )
+    notes = (
+        await db.execute(
+            select(BookMemory)
+            .where(
+                BookMemory.book_id == book.id,
+                BookMemory.user_id == user_id,
+                BookMemory.chapter <= effective_max,
+            )
+            .order_by(BookMemory.chapter.asc(), BookMemory.created_at.asc())
+        )
+    ).scalars().all()
+    return [BookMemoryOut.model_validate(n) for n in notes]
 
 
 @app.patch("/v1/notes/{note_id}", response_model=BookMemoryOut)
 async def patch_note(
     note_id: UUID,
     body: BookMemoryPatch,
+    background_tasks: BackgroundTasks,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Update cleaned_note, include_in_review, pinned, drop_followup_qa."""
-    raise _not_implemented("M3", f"note patch not wired yet for {note_id}")
+    """Update cleaned_note, include_in_review, pinned, drop_followup_qa, tags, or ai_followup_a."""
+    note = (
+        await db.execute(
+            select(BookMemory).where(BookMemory.id == note_id, BookMemory.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if note is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Note not found",
+        )
+
+    updates = body.model_dump(exclude_unset=True)
+    cleaned_changed = False
+    if "cleaned_note" in updates and updates["cleaned_note"] is not None:
+        new_cleaned = updates["cleaned_note"].strip()
+        if new_cleaned != note.cleaned_note:
+            note.cleaned_note = new_cleaned
+            cleaned_changed = True
+    if "tags" in updates and updates["tags"] is not None:
+        note.tags = normalize_tags(updates["tags"])
+    for field_name in ("include_in_review", "pinned", "drop_followup_qa", "ai_followup_a"):
+        if field_name in updates:
+            setattr(note, field_name, updates[field_name])
+
+    await db.commit()
+    await db.refresh(note)
+
+    if cleaned_changed and note.cleaned_note:
+        background_tasks.add_task(reembed_note_background, note_id=note.id, user_id=user_id)
+
+    return BookMemoryOut.model_validate(note)
 
 
 @app.post("/v1/books/{book_id}/recap", response_model=RecapResponse)
@@ -320,15 +396,37 @@ async def revise_draft(
 
 
 @app.get("/v1/memory/user", response_model=list[UserMemoryOut])
-async def list_user_memory(user_id: UUID = Depends(get_current_user_id)):
+async def list_user_memory(
+    user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+):
     """Inspect active cross-book taste/voice traits."""
-    raise _not_implemented("M3", "user memory listing not wired yet")
+    traits = (
+        await db.execute(
+            select(UserMemory)
+            .where(UserMemory.user_id == user_id, UserMemory.active.is_(True))
+            .order_by(UserMemory.updated_at.desc())
+        )
+    ).scalars().all()
+    return [UserMemoryOut.model_validate(t) for t in traits]
 
 
 @app.delete("/v1/memory/user/{trait_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_memory(
     trait_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
     """Soft-delete/deactivate a cross-book taste trait."""
-    raise _not_implemented("M3", f"user memory deletion not wired yet for {trait_id}")
+    trait = (
+        await db.execute(
+            select(UserMemory).where(UserMemory.id == trait_id, UserMemory.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if trait is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User memory trait not found",
+        )
+    trait.active = False
+    await db.commit()
