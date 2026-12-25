@@ -81,6 +81,7 @@ export default function RootLayout() {
             <Stack.Screen name="stage/[bookId]" />
             <Stack.Screen name="draft/[bookId]" />
             <Stack.Screen name="shelf" />
+            <Stack.Screen name="profile" />
           </Stack>
         </MarginStoreProvider>
       </SafeAreaProvider>

@@ -1,10 +1,19 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Pin } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pin } from 'lucide-react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackButton, HomeButton } from '../../components/BackButton';
 import { MonoBadge } from '../../components/Badges';
+import { ProfileButton } from '../../components/ProfileButton';
 import { useMarginStore } from '../../lib/store';
 import { BookMemoryNote } from '../../lib/types';
 
@@ -25,6 +34,10 @@ function ThoughtCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState(note.cleanedNote);
+
+  useEffect(() => {
+    setDraftText(note.cleanedNote);
+  }, [note.cleanedNote]);
 
   const animatedOpacity = useAnimatedStyle(() => ({
     opacity: withTiming(note.includeInReview ? 1 : 0.45, { duration: 160 }),
@@ -133,6 +146,7 @@ function ThoughtCard({
         <View className="bg-surface-2 border border-line rounded-DEFAULT p-gutter-sm flex-row items-center justify-between gap-gutter-sm">
           <Text className="font-body text-body-sm text-ink-2 flex-1">
             AI asked: {note.aiFollowupQ}
+            {note.aiFollowupA ? `\nYou: ${note.aiFollowupA}` : ''}
           </Text>
           <Pressable
             onPress={onDropQa}
@@ -153,6 +167,7 @@ export default function StagingAreaScreen() {
     books,
     activeBook,
     getNotesForBook,
+    refreshBookNotes,
     toggleNoteInclude,
     toggleNotePin,
     dropNoteQa,
@@ -160,9 +175,16 @@ export default function StagingAreaScreen() {
   } = useMarginStore();
 
   const book = books.find((b) => b.id === bookId) ?? activeBook;
-  const allNotes = getNotesForBook(book.id);
+  const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<FilterMode>('all');
 
+  useEffect(() => {
+    if (book) {
+      void refreshBookNotes(book.id).catch(() => {});
+    }
+  }, [book, refreshBookNotes]);
+
+  const allNotes = book ? getNotesForBook(book.id) : [];
   const includedCount = allNotes.filter((n) => n.includeInReview).length;
   const pinnedCount = allNotes.filter((n) => n.pinned).length;
 
@@ -182,22 +204,32 @@ export default function StagingAreaScreen() {
     return Array.from(map.entries());
   }, [visibleNotes]);
 
+  const handleRefresh = async () => {
+    if (!book) return;
+    setRefreshing(true);
+    try {
+      await refreshBookNotes(book.id);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <SafeAreaView className="flex-1 bg-background" edges={['top', 'bottom']}>
       <View className="flex-1 justify-between">
         {/* Header & Filter Chips */}
         <View className="px-gutter-lg pt-gutter-md pb-gutter-md gap-gutter-md">
-          <View className="flex-row items-center gap-gutter-md">
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityLabel="Back to Home"
-              className="w-10 h-10 rounded-full bg-surface border border-line items-center justify-center active:bg-surface-2"
-            >
-              <ArrowLeft size={18} color="#172726" strokeWidth={1.9} />
-            </Pressable>
-            <Text className="font-headline text-headline-sm text-ink">
-              Stage Review · {book.shortTitle ?? book.title}
-            </Text>
+          <View className="flex-row items-center justify-between gap-gutter-sm">
+            <View className="flex-row items-center gap-gutter-sm flex-1">
+              <BackButton size={38} label="Back" />
+              <Text className="font-headline text-headline-sm text-ink flex-1" numberOfLines={1}>
+                Stage · {book?.shortTitle ?? book?.title ?? 'Book'}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-gutter-xs">
+              <HomeButton size={36} />
+              <ProfileButton size={36} />
+            </View>
           </View>
 
           <View className="flex-row items-center gap-gutter-sm flex-wrap">
@@ -235,6 +267,13 @@ export default function StagingAreaScreen() {
           className="flex-1"
           contentContainerClassName="px-gutter-lg pb-gutter-xl gap-gutter-lg"
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor="#005552"
+            />
+          }
         >
           {groupedNotes.map(([groupLabel, groupItems]) => (
             <View key={groupLabel} className="gap-gutter-md">
@@ -249,14 +288,25 @@ export default function StagingAreaScreen() {
                 <ThoughtCard
                   key={note.id}
                   note={note}
-                  onToggleInclude={() => toggleNoteInclude(note.id)}
-                  onTogglePin={() => toggleNotePin(note.id)}
-                  onDropQa={() => dropNoteQa(note.id)}
-                  onUpdateText={(txt) => updateNoteText(note.id, txt)}
+                  onToggleInclude={() => void toggleNoteInclude(note.id)}
+                  onTogglePin={() => void toggleNotePin(note.id)}
+                  onDropQa={() => void dropNoteQa(note.id)}
+                  onUpdateText={(txt) => void updateNoteText(note.id, txt)}
                 />
               ))}
             </View>
           ))}
+
+          {groupedNotes.length === 0 && (
+            <View className="bg-surface border border-line rounded-lg p-gutter-lg items-center gap-gutter-xs">
+              <Text className="font-title text-title-md text-ink">
+                No notes in this view
+              </Text>
+              <Text className="font-body text-body-sm text-ink-2 text-center">
+                Record or type a thought on Home to populate your staging area.
+              </Text>
+            </View>
+          )}
         </ScrollView>
 
         {/* Sticky Bottom Action Bar */}
@@ -266,8 +316,11 @@ export default function StagingAreaScreen() {
           </Text>
 
           <Pressable
-            onPress={() => router.push(`/draft/${book.id}`)}
-            className="px-gutter-lg py-2.5 rounded-md bg-terracotta active:opacity-90"
+            onPress={() => book && router.push(`/draft/${book.id}`)}
+            disabled={!book || includedCount === 0}
+            className={`px-gutter-lg py-2.5 rounded-md ${
+              !book || includedCount === 0 ? 'bg-line' : 'bg-terracotta'
+            }`}
           >
             <Text className="font-label text-label-lg text-on-terracotta">
               Generate Draft →

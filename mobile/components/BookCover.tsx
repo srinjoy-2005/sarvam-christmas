@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Image, Text, View } from 'react-native';
 import { Book } from '../lib/types';
 
 interface BookCoverProps {
@@ -11,8 +11,8 @@ interface BookCoverProps {
 }
 
 /**
- * Tactile editorial book jacket placeholder matching Hearth's palette.
- * Keeps offline Expo Go previews crisp with zero external URL dependency.
+ * Displays the real Open Library / Google Books cover when available,
+ * falling back to a Hearth-styled typographic editorial jacket.
  */
 export function BookCover({
   book,
@@ -27,6 +27,7 @@ export function BookCover({
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase() ?? '')
     .join('');
+  const radius = width > 72 ? 12 : 8;
 
   return (
     <View
@@ -36,69 +37,76 @@ export function BookCover({
         backgroundColor: bg,
         borderColor: '#DFD9D0',
         borderWidth: 1,
-        borderRadius: width > 72 ? 12 : 8,
+        borderRadius: radius,
         overflow: 'hidden',
         justifyContent: 'space-between',
-        padding: width > 72 ? 10 : 5,
+        padding: book.coverUrl ? 0 : width > 72 ? 10 : 5,
       }}
     >
-      {/* Top decorative spine band */}
-      <View
-        style={{
-          height: width > 72 ? 5 : 3,
-          width: '65%',
-          borderRadius: 999,
-          backgroundColor: band ?? accent,
-        }}
-      />
-
-      {/* Title or monogram */}
-      {!compact && width >= 80 ? (
-        <View style={{ gap: 2 }}>
-          <Text
-            numberOfLines={3}
-            style={{
-              color: text,
-              fontFamily: 'Fraunces_500Medium',
-              fontSize: 12,
-              lineHeight: 15,
-            }}
-          >
-            {book.shortTitle ?? book.title}
-          </Text>
+      {book.coverUrl ? (
+        <Image
+          source={{ uri: book.coverUrl }}
+          style={{ width: '100%', height: '100%' }}
+          resizeMode="cover"
+        />
+      ) : (
+        <>
           <View
             style={{
-              width: 18,
-              height: 1.5,
-              backgroundColor: accent,
-              marginTop: 3,
-              opacity: 0.75,
+              height: width > 72 ? 5 : 3,
+              width: '65%',
+              borderRadius: 999,
+              backgroundColor: band ?? accent,
             }}
           />
-        </View>
-      ) : (
-        <Text
-          style={{
-            color: text,
-            fontFamily: 'Fraunces_500Medium',
-            fontSize: width < 46 ? 12 : 14,
-            letterSpacing: -0.3,
-          }}
-        >
-          {initials}
-        </Text>
-      )}
 
-      {/* Subtle corner mark */}
-      <View
-        style={{
-          height: width > 72 ? 4 : 2,
-          width: '35%',
-          borderRadius: 999,
-          backgroundColor: accent,
-          opacity: 0.5,
-        }}
-      />
+          {!compact && width >= 80 ? (
+            <View style={{ gap: 2 }}>
+              <Text
+                numberOfLines={3}
+                style={{
+                  color: text,
+                  fontFamily: 'Fraunces_500Medium',
+                  fontSize: 12,
+                  lineHeight: 15,
+                }}
+              >
+                {book.shortTitle ?? book.title}
+              </Text>
+              <View
+                style={{
+                  width: 18,
+                  height: 1.5,
+                  backgroundColor: accent,
+                  marginTop: 3,
+                  opacity: 0.75,
+                }}
+              />
+            </View>
+          ) : (
+            <Text
+              style={{
+                color: text,
+                fontFamily: 'Fraunces_500Medium',
+                fontSize: width < 46 ? 12 : 14,
+                letterSpacing: -0.3,
+              }}
+            >
+              {initials}
+            </Text>
+          )}
+
+          <View
+            style={{
+              height: width > 72 ? 4 : 2,
+              width: '35%',
+              borderRadius: 999,
+              backgroundColor: accent,
+              opacity: 0.5,
+            }}
+          />
+        </>
+      )}
 
       {showPostedDot && book.posted && (
         <View
