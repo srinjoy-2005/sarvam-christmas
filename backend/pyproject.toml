@@ -1,7 +1,7 @@
 [project]
-name = "margin-backend"
+name = "theia-backend"
 version = "0.1.0"
-description = "Margin — Voice-first Reading Companion & Book Review API"
+description = "Theia — Voice-first Reading Companion & Book Review API"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",
@@ -27,6 +27,9 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "ruff>=0.7.0",
 ]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
 
 [tool.ruff]
 line-length = 100

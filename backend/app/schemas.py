@@ -9,12 +9,24 @@ Platform = Literal["letterboxd", "x_thread", "linkedin"]
 UserMemoryCategory = Literal["writing_voice", "reading_preference", "cross_book_anchor"]
 
 
+class DevLoginRequest(BaseModel):
+    email: str = Field(min_length=3)
+
+
+class DevLoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user_id: UUID
+
+
 class BookOut(BaseModel):
     id: UUID
     title: str
     author: str | None = None
     status: BookStatus = "reading"
     current_chapter: int = 1
+    rating: float | None = None
+    posted: bool = False
     cover_url: str | None = None
     blurb: str | None = None
     subjects: list[str] = Field(default_factory=list)
@@ -28,6 +40,8 @@ class BookPatch(BaseModel):
     author: str | None = None
     status: BookStatus | None = None
     current_chapter: int | None = Field(default=None, ge=1)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    posted: bool | None = None
 
 
 class BookMemoryOut(BaseModel):
@@ -115,6 +129,8 @@ class RecapSegment(BaseModel):
     chapter: int
     text: str
     source_note_ids: list[UUID] = Field(default_factory=list)
+    start_sec: float | None = None
+    end_sec: float | None = None
 
 
 class RecapResponse(BaseModel):

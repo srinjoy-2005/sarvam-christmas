@@ -1,17 +1,34 @@
+import time
 from contextlib import asynccontextmanager
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user_id
+from app.agents.intake import run_intake_turn
+from app.auth import create_access_token, get_current_user_id
 from app.config import get_settings
+from app.db import get_db
+from app.models import Book, BookMemory, DraftVersion, User, UserMemory
 from app.schemas import (
     BookMemoryOut,
     BookMemoryPatch,
     BookOut,
     BookPatch,
     BootstrapResponse,
+    DevLoginRequest,
+    DevLoginResponse,
     DraftVersionOut,
     GenerateDraftRequest,
     IntakeTurnResponse,
@@ -19,7 +36,8 @@ from app.schemas import (
     ReviseDraftRequest,
     UserMemoryOut,
 )
-from app.tracing import init_tracing
+from app.services.sarvam import transcribe_audio
+from app.tracing import init_tracing, set_span_attributes, start_span
 
 settings = get_settings()
 
@@ -31,7 +49,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Margin API",
+    title="Theia API",
     description="Voice-first reading companion and grounded book review studio.",
     version="0.1.0",
     lifespan=lifespan,
@@ -58,10 +76,98 @@ def _not_implemented(milestone: str, detail: str) -> HTTPException:
     )
 
 
+def _parse_optional_uuid(raw: str | None) -> UUID | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        return UUID(raw.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid UUID header value: {raw}",
+        ) from exc
+
+
+@app.post("/v1/auth/dev-login", response_model=DevLoginResponse)
+async def dev_login(
+    body: DevLoginRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Development-only login returning an HS256 Bearer JWT with `sub = <user_uuid>`."""
+    current_settings = get_settings()
+    if current_settings.app_env != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="dev-login is only enabled when APP_ENV=development",
+        )
+
+    normalized_email = body.email.strip().lower()
+    user = (
+        await db.execute(select(User).where(User.email == normalized_email))
+    ).scalar_one_or_none()
+    if user is None:
+        user = User(
+            id=uuid5(NAMESPACE_URL, f"theia-dev:{normalized_email}"),
+            email=normalized_email,
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+    token = create_access_token(user.id)
+    return DevLoginResponse(access_token=token, user_id=user.id)
+
+
 @app.get("/v1/bootstrap", response_model=BootstrapResponse)
-async def bootstrap(user_id: UUID = Depends(get_current_user_id)):
+async def bootstrap(
+    user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+):
     """Full user state hydration for fresh installs / reinstall recovery."""
-    raise _not_implemented("M2", f"bootstrap hydration not wired yet for {user_id}")
+    books = (
+        await db.execute(
+            select(Book).where(Book.user_id == user_id).order_by(Book.updated_at.desc())
+        )
+    ).scalars().all()
+
+    # Rule 3 (Anti-Spoiler Lock): filter book_memory strictly to chapter <= current_chapter
+    notes = (
+        await db.execute(
+            select(BookMemory)
+            .join(Book, Book.id == BookMemory.book_id)
+            .where(
+                BookMemory.user_id == user_id,
+                Book.user_id == user_id,
+                BookMemory.chapter <= Book.current_chapter,
+            )
+            .order_by(BookMemory.chapter.asc(), BookMemory.created_at.asc())
+        )
+    ).scalars().all()
+
+    user_memories = (
+        await db.execute(
+            select(UserMemory)
+            .where(UserMemory.user_id == user_id, UserMemory.active.is_(True))
+            .order_by(UserMemory.updated_at.desc())
+        )
+    ).scalars().all()
+
+    drafts = (
+        await db.execute(
+            select(DraftVersion)
+            .join(Book, Book.id == DraftVersion.book_id)
+            .where(Book.user_id == user_id)
+            .order_by(DraftVersion.version.desc())
+        )
+    ).scalars().all()
+
+    return BootstrapResponse(
+        user_id=user_id,
+        books=[BookOut.model_validate(b) for b in books],
+        book_memory=[BookMemoryOut.model_validate(n) for n in notes],
+        user_memory=[UserMemoryOut.model_validate(m) for m in user_memories],
+        draft_versions=[DraftVersionOut.model_validate(d) for d in drafts],
+    )
 
 
 @app.post("/v1/intake/turn", response_model=IntakeTurnResponse)
@@ -69,10 +175,71 @@ async def intake_turn(
     text: str | None = Form(default=None),
     audio: UploadFile | None = File(default=None),
     active_book_id: UUID | None = Form(default=None),
+    note_id: UUID | None = Form(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Multipart audio (saaras:v4) or text -> Intake Agent + Prism Gate + Memory Router."""
-    raise _not_implemented("M2", "intake turn pipeline not wired yet")
+    """Multipart audio (saaras:v4) or text -> Intake Agent + Prism Gate."""
+    if (text is None or not text.strip()) and audio is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide either `text` or an `audio` file.",
+        )
+
+    effective_note_id = note_id or _parse_optional_uuid(idempotency_key)
+    started = time.perf_counter()
+
+    with start_span(
+        "turn.capture",
+        attributes={
+            "user.id": str(user_id),
+            "book.id": str(active_book_id) if active_book_id else "",
+        },
+    ) as root_span:
+        detected_lang: str | None = None
+        utterance = (text or "").strip()
+
+        if audio is not None:
+            audio_bytes = await audio.read()
+            if not audio_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Uploaded audio file is empty.",
+                )
+            stt = await transcribe_audio(
+                audio_bytes=audio_bytes,
+                filename=audio.filename or "recording.m4a",
+                content_type=audio.content_type or "audio/m4a",
+            )
+            detected_lang = stt.detected_lang
+            utterance = stt.transcript or utterance
+
+        if not utterance:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Could not extract any text from input.",
+            )
+
+        result = await run_intake_turn(
+            db=db,
+            user_id=user_id,
+            utterance=utterance,
+            active_book_id=active_book_id,
+            detected_lang=detected_lang,
+            idempotency_note_id=effective_note_id,
+        )
+
+        total_latency_ms = int((time.perf_counter() - started) * 1000)
+        set_span_attributes(
+            root_span,
+            {
+                "book.id": str(result.active_book.id) if result.active_book else "",
+                "book.chapter": result.chapter,
+                "total.latency_ms": total_latency_ms,
+            },
+        )
+        return result
 
 
 @app.patch("/v1/books/{book_id}", response_model=BookOut)
@@ -80,9 +247,27 @@ async def patch_book(
     book_id: UUID,
     body: BookPatch,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Quick-fix escape hatch for title/author/chapter/status."""
-    raise _not_implemented("M2", f"book patch not wired yet for {book_id}")
+    """Quick-fix escape hatch for title/author/chapter/status/rating/posted."""
+    book = (
+        await db.execute(
+            select(Book).where(Book.id == book_id, Book.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if book is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+
+    updates = body.model_dump(exclude_unset=True)
+    for field_name, value in updates.items():
+        setattr(book, field_name, value)
+
+    await db.commit()
+    await db.refresh(book)
+    return BookOut.model_validate(book)
 
 
 @app.get("/v1/books/{book_id}/notes", response_model=list[BookMemoryOut])
