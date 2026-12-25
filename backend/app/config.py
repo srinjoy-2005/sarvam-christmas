@@ -1,4 +1,5 @@
 from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,7 +11,7 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
-    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/margin"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/theia"
     jwt_secret: str = "change-me-in-production"
     cors_origins: str = "http://localhost:8081,exp://127.0.0.1:8081"
 
@@ -21,10 +22,10 @@ class Settings(BaseSettings):
 
     # OpenTelemetry / Arize Phoenix
     phoenix_collector_endpoint: str = "http://localhost:6006/v1/traces"
-    otel_service_name: str = "margin-backend"
+    otel_service_name: str = "theia-backend"
 
     # External book metadata
-    books_user_agent: str = "MarginBookCompanion/1.0 (hackathon@example.com)"
+    books_user_agent: str = "TheiaBookCompanion/1.0 (hackathon@example.com)"
     google_books_api_key: str = ""
 
     @property

@@ -1,4 +1,4 @@
--- Margin PostgreSQL + pgvector Schema (Source of Truth)
+-- Theia PostgreSQL + pgvector Schema (Source of Truth)
 -- Keep in sync with backend/app/models.py and .agents/agents.md §4.1
 
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS books (
   author TEXT,
   status TEXT CHECK (status IN ('reading', 'finished')) DEFAULT 'reading',
   current_chapter INT DEFAULT 1,
+  rating REAL CHECK (rating IS NULL OR (rating >= 0 AND rating <= 5)),
+  posted BOOLEAN DEFAULT FALSE NOT NULL,
   cover_url TEXT,
   blurb TEXT,                  -- From Open Library / Google Books / Wikipedia intro (NEVER sent to drafter)
   subjects TEXT[] DEFAULT '{}',

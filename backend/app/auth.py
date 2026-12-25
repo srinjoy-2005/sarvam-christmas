@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import jwt
@@ -7,6 +8,18 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import get_settings
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def create_access_token(user_id: UUID, expires_hours: int = 24 * 30) -> str:
+    """Sign an HS256 Bearer JWT with `sub = <user_uuid>`."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user_id),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=expires_hours)).timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
 def get_current_user_id(

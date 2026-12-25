@@ -13,7 +13,8 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -40,6 +41,10 @@ class Book(Base):
     __tablename__ = "books"
     __table_args__ = (
         CheckConstraint("status IN ('reading', 'finished')", name="ck_books_status"),
+        CheckConstraint(
+            "rating IS NULL OR (rating >= 0 AND rating <= 5)",
+            name="ck_books_rating",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
@@ -50,6 +55,8 @@ class Book(Base):
     author: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, default="reading", nullable=False)
     current_chapter: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    rating: Mapped[float | None] = mapped_column(Float, nullable=True)
+    posted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     cover_url: Mapped[str | None] = mapped_column(Text)
     # Cached from Open Library / Google Books / Wikipedia intro — NEVER sent to drafter
     blurb: Mapped[str | None] = mapped_column(Text)
