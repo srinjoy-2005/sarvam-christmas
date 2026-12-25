@@ -109,6 +109,8 @@ async def generate_audio_recap(
     book_id: UUID,
     completion_fn: Callable[..., Awaitable[Any]] | None = None,
     tts_fn: Callable[..., Awaitable[TTSResult]] | None = None,
+    speaker: str | None = None,
+    language_code: str | None = None,
 ) -> RecapResponse:
     """Build a spoiler-safe spoken recap script strictly from user notes and synthesize MP3."""
     llm_call = completion_fn or chat_completion
@@ -216,7 +218,12 @@ async def generate_audio_recap(
         ]
 
     full_script = " ".join(seg.text for seg in segments)
-    tts_result = await speech_call(full_script, note_count=len(notes))
+    tts_kwargs: dict[str, Any] = {"note_count": len(notes)}
+    if speaker:
+        tts_kwargs["speaker"] = speaker
+    if language_code:
+        tts_kwargs["language_code"] = language_code
+    tts_result = await speech_call(full_script, **tts_kwargs)
 
     cache_path = get_recap_cache_path(user_id, book.id, book.current_chapter)
     cache_path.write_bytes(tts_result.audio_bytes)

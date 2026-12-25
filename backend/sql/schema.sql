@@ -6,6 +6,13 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
+  display_name TEXT,
+  avatar_url TEXT,
+  bio TEXT,
+  location TEXT,
+  preferred_language TEXT DEFAULT 'en-IN' NOT NULL,
+  preferred_voice TEXT DEFAULT 'ishita_enhi_companion' NOT NULL,
+  auto_speak_replies BOOLEAN DEFAULT TRUE NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 

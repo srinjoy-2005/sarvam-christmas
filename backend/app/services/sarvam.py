@@ -147,6 +147,7 @@ async def transcribe_audio(
     audio_bytes: bytes,
     filename: str = "recording.m4a",
     content_type: str = "audio/m4a",
+    language_code: str = "en-IN",
 ) -> TranscriptionResult:
     """Transcribe voice note via `saaras:v4` (`mode="codemix"`)."""
     if not audio_bytes:
@@ -156,15 +157,25 @@ async def transcribe_audio(
     # saaras:v4 rejects "audio/m4a" (expects "audio/x-m4a" or "audio/mp4").
     raw_mime = (content_type or "audio/x-m4a").split(";", 1)[0].strip().lower()
     upload_mime = "audio/x-m4a" if raw_mime == "audio/m4a" else raw_mime
+    effective_lang = (language_code or "en-IN").strip() or "en-IN"
     started = time.perf_counter()
 
-    with start_span("stt.saaras") as span:
+    with start_span(
+        "stt.saaras",
+        attributes={
+            "audio.bytes": len(audio_bytes),
+            "audio.filename": filename,
+            "audio.content_type": upload_mime,
+            "audio.codec": codec or "auto",
+            "stt.language_code_hint": effective_lang,
+        },
+    ) as span:
         client = _get_sarvam_client()
         kwargs: dict[str, Any] = {
             "file": (filename, audio_bytes, upload_mime),
             "model": MODELS["stt"],
             "mode": "codemix",
-            "language_code": "unknown",
+            "language_code": effective_lang,
         }
         if codec:
             kwargs["input_audio_codec"] = codec

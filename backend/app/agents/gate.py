@@ -20,10 +20,14 @@ async def evaluate_followup_gate(
     book_title: str | None,
     chapter: int | None,
     had_logged_thought: bool,
+    turns_since_last_followup: int | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> PrismResult:
     """Decide whether to silently log or ask a single optional follow-up question."""
-    if not had_logged_thought or not utterance.strip():
+    on_cooldown = (
+        turns_since_last_followup is not None and turns_since_last_followup < 2
+    )
+    if not had_logged_thought or not utterance.strip() or on_cooldown:
         with start_span("gate.prism") as span:
             result = PrismResult(
                 p_log_only=1.0,
@@ -37,6 +41,7 @@ async def evaluate_followup_gate(
                     "prism.p_log_only": result.p_log_only,
                     "prism.p_ask_question": result.p_ask_question,
                     "gate.decision": result.decision,
+                    "gate.cooldown_skipped": on_cooldown,
                 },
             )
             return result

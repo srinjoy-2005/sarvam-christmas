@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.gate import evaluate_followup_gate
 from app.models import Book, BookMemory
-from app.schemas import BookOut, IntakeTurnResponse
+from app.schemas import BookOut, IntakeTurnResponse, IntakeUpdate
 from app.services.books import lookup_book_metadata
 from app.services.sarvam import MODELS, PrismResult, chat_completion
 from app.tracing import set_span_attributes, start_span
@@ -26,17 +26,17 @@ logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4
 
-INTAKE_SYSTEM_PROMPT = """You are Theia, a calm, concise voice-first reading companion.
-Your job during intake is to manage the reader's active book and chapter using tools and capture their thoughts with zero friction.
+INTAKE_SYSTEM_PROMPT = """You are Theia, an observant, avid-reader friend and reading partner — warm, thoughtful, never robotic or pushy.
+Your job during intake is to manage the reader's active book and chapter using tools and capture their distilled thoughts with zero friction.
 
 Rules:
 - Never ask for a form or multi-step confirmation.
 - If the reader names a book they haven't added yet, call `create_book` (with chapter if mentioned).
-- If the reader switches books or chapters (e.g., "Back to Ch. 4 of Piranesi"), call `list_active_books` if needed and then `set_active_book`.
-- If the reader shares a thought, quote, reaction, or theory about the book, call `log_reading_thought` preserving their exact phrasing.
+- If the reader switches books or updates chapters (e.g., "Completed ch 6, moving on to 7"), call `list_active_books` if needed and then `set_active_book`.
+- If the reader shares a thought, quote, reaction, or theory about the book, call `log_reading_thought`: synthesize the reader's core thought, reaction, or theory from what they shared across the recent conversation into a crisp 1–2 sentence `synthesized_note` (preserve exact wording only if they're quoting the book verbatim). Store what they actually said in `raw_text`, and never add outside plot facts or spoilers.
 - If the reader asks for a recap / "catch me up", call `trigger_recap`.
-- NEVER spoil anything beyond the reader's current chapter.
-- Keep `reply_text` warm, brief (1–2 sentences), and grounded strictly in what the reader said. Do NOT invent plot details."""
+- NEVER spoil anything beyond the reader's current chapter or invent plot details not in the conversation.
+- Respond like a thoughtful reading partner in 1–2 natural sentences: react to what they noticed, reflect their idea back gently, and only ask a question when the moment naturally invites it—never interrogate them every turn."""
 
 INTAKE_TOOLS: list[dict[str, Any]] = [
     {
@@ -95,6 +95,10 @@ INTAKE_TOOLS: list[dict[str, Any]] = [
                     "book_id": {"type": "string", "description": "UUID of the book"},
                     "chapter": {"type": "integer", "minimum": 1},
                     "raw_text": {"type": "string", "description": "Reader's thought text verbatim"},
+                    "synthesized_note": {
+                        "type": "string",
+                        "description": "Concise 1-2 sentence distilled reflection grounded strictly in the conversation (verbatim only for direct book quotes).",
+                    },
                 },
                 "required": ["book_id", "chapter", "raw_text"],
                 "additionalProperties": False,
@@ -127,10 +131,13 @@ class IntakeState:
     recap_requested: bool = False
     recap_note_count: int = 0
     tools_called: list[str] | None = None
+    updates: list[IntakeUpdate] | None = None
 
     def __post_init__(self) -> None:
         if self.tools_called is None:
             self.tools_called = []
+        if self.updates is None:
+            self.updates = []
 
 
 async def _handle_list_active_books(db: AsyncSession, user_id: UUID) -> dict[str, Any]:
@@ -183,6 +190,15 @@ async def _handle_create_book(
 
     state.active_book = book
     state.chapter = book.current_chapter
+    if state.updates is not None:
+        state.updates.append(
+            IntakeUpdate(
+                kind="book_created",
+                label=f"Added {book.title} · Ch. {book.current_chapter}",
+                book_id=book.id,
+                chapter=book.current_chapter,
+            )
+        )
     return {
         "id": str(book.id),
         "title": book.title,
@@ -211,6 +227,8 @@ async def _handle_set_active_book(
     if book is None:
         return {"error": "Book not found"}
 
+    prev_book_id = state.active_book.id if state.active_book else None
+    prev_chapter = book.current_chapter
     if chapter is not None:
         book.current_chapter = max(1, int(chapter))
         await db.flush()
@@ -218,6 +236,25 @@ async def _handle_set_active_book(
 
     state.active_book = book
     state.chapter = book.current_chapter
+    if state.updates is not None:
+        if prev_book_id != book.id:
+            state.updates.append(
+                IntakeUpdate(
+                    kind="book_switched",
+                    label=f"Switched to {book.title}",
+                    book_id=book.id,
+                    chapter=book.current_chapter,
+                )
+            )
+        if chapter is not None and book.current_chapter != prev_chapter:
+            state.updates.append(
+                IntakeUpdate(
+                    kind="chapter_changed",
+                    label=f"Currently on Ch. {book.current_chapter}",
+                    book_id=book.id,
+                    chapter=book.current_chapter,
+                )
+            )
     return {
         "id": str(book.id),
         "title": book.title,
@@ -234,6 +271,7 @@ async def _handle_log_reading_thought(
     chapter: int,
     raw_text: str,
     idempotency_note_id: UUID | None = None,
+    synthesized_note: str | None = None,
 ) -> dict[str, Any]:
     try:
         parsed_book_id = UUID(book_id)
@@ -273,13 +311,15 @@ async def _handle_log_reading_thought(
 
     # In M2, store raw_text as both raw_transcript and cleaned_note.
     # M3 wires async Memory Router (deepseekv4.1-flash-1214) + EmbeddingGemma 2.
+    raw_clean = raw_text.strip()
+    distilled = (synthesized_note or raw_clean).strip() or raw_clean
     note = BookMemory(
         id=note_id,
         user_id=user_id,
         book_id=book.id,
         chapter=note_chapter,
-        raw_transcript=raw_text.strip(),
-        cleaned_note=raw_text.strip(),
+        raw_transcript=raw_clean,
+        cleaned_note=distilled,
         tags=[],
         drop_followup_qa=False,
         include_in_review=True,
@@ -293,6 +333,16 @@ async def _handle_log_reading_thought(
     state.active_book = book
     state.chapter = book.current_chapter
     state.created_note = note
+    if state.updates is not None:
+        state.updates.append(
+            IntakeUpdate(
+                kind="thought_saved",
+                label=f"Saved thought · Ch. {note.chapter}",
+                book_id=book.id,
+                chapter=note.chapter,
+                note_id=note.id,
+            )
+        )
     return {
         "note_id": str(note.id),
         "book_id": str(note.book_id),
@@ -357,9 +407,10 @@ async def _generate_single_followup_question(
         {
             "role": "system",
             "content": (
-                "Generate exactly ONE short, warm, curious follow-up question (under 20 words) "
-                "based strictly on what the reader just said. Never introduce plot details, "
-                "spoilers, or characters the reader did not mention. Return only the question."
+                "Generate exactly ONE sharp, open-ended reading-partner question (under 22 words) "
+                "that invites the reader to dig slightly deeper into what they just noticed—a "
+                "character motive, mood shift, or prediction—strictly anchored to the conversation. "
+                "No trivia, no spoilers, no generic 'How did that make you feel?'. Return only the question."
             ),
         },
         {
@@ -408,6 +459,8 @@ async def run_intake_turn(
     active_book_id: UUID | None = None,
     detected_lang: str | None = None,
     idempotency_note_id: UUID | None = None,
+    history: list[dict[str, str]] | None = None,
+    turns_since_last_followup: int | None = None,
     completion_fn: Callable[..., Awaitable[Any]] | None = None,
     gate_fn: Callable[..., Awaitable[PrismResult]] | None = None,
 ) -> IntakeTurnResponse:
@@ -435,8 +488,14 @@ async def run_intake_turn(
     )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": INTAKE_SYSTEM_PROMPT},
-        {"role": "user", "content": f"[{context_hint}]\n{utterance.strip()}"},
     ]
+    if history:
+        for msg in history[-6:]:
+            role = msg.get("role")
+            text = (msg.get("text") or "").strip()
+            if role in ("user", "assistant") and text:
+                messages.append({"role": role, "content": text})
+    messages.append({"role": "user", "content": f"[{context_hint}]\n{utterance.strip()}"})
 
     reply_text = "Got it."
 
@@ -494,6 +553,7 @@ async def run_intake_turn(
                         book_id=args.get("book_id", ""),
                         chapter=args.get("chapter", state.chapter or 1),
                         raw_text=args.get("raw_text", utterance),
+                        synthesized_note=args.get("synthesized_note"),
                         idempotency_note_id=idempotency_note_id,
                     )
                 elif fn_name == "trigger_recap":
@@ -523,12 +583,15 @@ async def run_intake_turn(
             },
         )
 
-    prism_result = await prism_call(
-        utterance=utterance,
-        book_title=state.active_book.title if state.active_book else None,
-        chapter=state.chapter,
-        had_logged_thought=state.created_note is not None,
-    )
+    prism_kwargs: dict[str, Any] = {
+        "utterance": utterance,
+        "book_title": state.active_book.title if state.active_book else None,
+        "chapter": state.chapter,
+        "had_logged_thought": state.created_note is not None,
+    }
+    if turns_since_last_followup is not None:
+        prism_kwargs["turns_since_last_followup"] = turns_since_last_followup
+    prism_result = await prism_call(**prism_kwargs)
 
     followup_question: str | None = None
     if prism_result.decision == "ask_one_question" and state.created_note is not None:
@@ -540,7 +603,27 @@ async def run_intake_turn(
         )
         if followup_question:
             state.created_note.ai_followup_q = followup_question
+            if state.updates is not None:
+                state.updates.append(
+                    IntakeUpdate(
+                        kind="followup_asked",
+                        label="Added follow-up question",
+                        book_id=state.active_book.id if state.active_book else None,
+                        chapter=state.chapter,
+                        note_id=state.created_note.id,
+                    )
+                )
             await db.flush()
+
+    if state.recap_requested and state.updates is not None:
+        state.updates.append(
+            IntakeUpdate(
+                kind="recap_requested",
+                label=f"Recap ready ({state.recap_note_count} notes)",
+                book_id=state.active_book.id if state.active_book else None,
+                chapter=state.chapter,
+            )
+        )
 
     await db.commit()
 
@@ -548,8 +631,10 @@ async def run_intake_turn(
         active_book=BookOut.model_validate(state.active_book) if state.active_book else None,
         chapter=state.chapter,
         reply_text=reply_text,
+        transcript=utterance,
         optional_followup_question=followup_question,
         created_note_id=state.created_note.id if state.created_note else None,
         detected_lang=detected_lang,
         gate_decision=prism_result.decision,
+        updates=state.updates or [],
     )

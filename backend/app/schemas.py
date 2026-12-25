@@ -19,6 +19,34 @@ class DevLoginResponse(BaseModel):
     user_id: UUID
 
 
+class UserProfileOut(BaseModel):
+    id: UUID
+    email: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+    bio: str | None = None
+    location: str | None = None
+    preferred_language: str = "en-IN"
+    preferred_voice: str = "ishita_enhi_companion"
+    auto_speak_replies: bool = True
+    books_read: int = 0
+    books_reading: int = 0
+    notes_count: int = 0
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class UserProfilePatch(BaseModel):
+    display_name: str | None = None
+    avatar_url: str | None = None
+    bio: str | None = None
+    location: str | None = None
+    preferred_language: str | None = None
+    preferred_voice: str | None = None
+    auto_speak_replies: bool | None = None
+
+
 class BookOut(BaseModel):
     id: UUID
     title: str
@@ -110,20 +138,39 @@ class DraftVersionOut(BaseModel):
 
 class BootstrapResponse(BaseModel):
     user_id: UUID
+    user: UserProfileOut | None = None
     books: list[BookOut]
     book_memory: list[BookMemoryOut]
     user_memory: list[UserMemoryOut]
     draft_versions: list[DraftVersionOut]
 
 
+class IntakeUpdate(BaseModel):
+    kind: Literal[
+        "book_created",
+        "book_switched",
+        "chapter_changed",
+        "thought_saved",
+        "followup_asked",
+        "recap_requested",
+    ]
+    label: str
+    book_id: UUID | None = None
+    chapter: int | None = None
+    note_id: UUID | None = None
+
+
 class IntakeTurnResponse(BaseModel):
     active_book: BookOut | None = None
     chapter: int | None = None
     reply_text: str
+    reply_audio_base64: str | None = None
+    transcript: str | None = None
     optional_followup_question: str | None = None
     created_note_id: UUID | None = None
     detected_lang: str | None = None
     gate_decision: Literal["log_only", "ask_one_question"] = "log_only"
+    updates: list[IntakeUpdate] = Field(default_factory=list)
 
 
 class RecapSegment(BaseModel):

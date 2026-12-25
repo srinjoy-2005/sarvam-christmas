@@ -26,6 +26,8 @@ GoogleService-Info.plist
 *.db
 *.sqlite
 *.sqlite3
+*.jsonl
+backend/logs/
 
 # ─── Node / Expo / Mobile ────────────────────────────────────────────────────
 node_modules/

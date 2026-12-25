@@ -34,7 +34,7 @@ VALID_USER_MEMORY_CATEGORIES: set[str] = {
 USER_MEMORY_CONFIDENCE_THRESHOLD = 0.80
 
 MEMORY_ROUTER_SYSTEM_PROMPT = """You are the Memory Router for Theia, a voice-first reading companion.
-Given a single raw reading thought (English, Hinglish, or Indic code-mixed), return STRICT JSON matching this exact schema:
+Given a reader's raw utterance (English, Hinglish, or Indic code-mixed) and optional recent conversation context, return STRICT JSON matching this exact schema:
 
 {
   "book_memory_entry": {
@@ -52,7 +52,7 @@ Given a single raw reading thought (English, Hinglish, or Indic code-mixed), ret
 }
 
 Rules:
-1. `cleaned_note`: Fix ONLY STT noise, filler words ("um", "uh", stuttered repeats), and punctuation. Preserve the reader's exact voice, phrasing, slang, and Hinglish words. NEVER summarize away meaning or add external book facts/spoilers.
+1. `cleaned_note`: Distill the core insight, reaction, or theory into a clean, natural 1–2 sentence reading note grounded strictly in `raw_transcript` and the recent turn context (keep verbatim only when tagged `QUOTE`). Strip filler/STT noise and never introduce external book facts, characters, or spoilers.
 2. `tags`: Pick 0–3 tags strictly from: ["THEORY", "QUOTE", "REACTION", "CRITIQUE"].
 3. `should_save`: Set to false ONLY if the input is pure noise/test/empty command with no reading content.
 4. `user_memory_candidates`: Extract ONLY durable cross-book traits about HOW the reader writes/thinks/reads (tone, style, taste, preferred comparisons). NEVER put book-specific plot points, character names, or chapter events into `user_memory_candidates`. Assign calibrated confidence (0.0–1.0); only explicit, clear traits deserve >= 0.80.
@@ -137,6 +137,7 @@ async def run_memory_router(
     note_id: UUID,
     user_id: UUID,
     book_title: str | None = None,
+    recent_context: str | None = None,
     completion_fn: Callable[..., Awaitable[Any]] | None = None,
     embedding_fn: Callable[[str], Awaitable[list[float]]] | None = None,
 ) -> MemoryRouterResult | None:
@@ -154,7 +155,10 @@ async def run_memory_router(
         return None
 
     context = f"Book: {book_title} | Chapter: {note.chapter}" if book_title else f"Chapter: {note.chapter}"
-    user_payload = f"{context}\nRaw transcript: {note.raw_transcript}"
+    user_payload = f"{context}"
+    if recent_context and recent_context.strip():
+        user_payload += f"\nRecent conversation:\n{recent_context.strip()}"
+    user_payload += f"\nRaw transcript: {note.raw_transcript}"
     if note.ai_followup_q and note.ai_followup_a and not note.drop_followup_qa:
         user_payload += f"\nFollow-up Q: {note.ai_followup_q}\nReader A: {note.ai_followup_a}"
 
@@ -294,6 +298,7 @@ async def run_memory_router_background(
     note_id: UUID,
     user_id: UUID,
     book_title: str | None = None,
+    recent_context: str | None = None,
 ) -> None:
     """FastAPI BackgroundTasks entrypoint using a fresh DB session."""
     try:
@@ -303,6 +308,7 @@ async def run_memory_router_background(
                 note_id=note_id,
                 user_id=user_id,
                 book_title=book_title,
+                recent_context=recent_context,
             )
     except Exception:
         logger.exception("Background memory router failed for note %s", note_id)
