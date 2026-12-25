@@ -14,15 +14,19 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.drafter import generate_draft as run_generate_draft
+from app.agents.drafter import revise_draft as run_revise_draft
 from app.agents.intake import run_intake_turn
 from app.agents.memory import (
     normalize_tags,
     reembed_note_background,
     run_memory_router_background,
 )
+from app.agents.recap import generate_audio_recap, get_recap_cache_path
 from app.auth import create_access_token, get_current_user_id
 from app.config import get_settings
 from app.db import get_db
@@ -73,13 +77,6 @@ app.add_middleware(
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": settings.otel_service_name, "env": settings.app_env}
-
-
-def _not_implemented(milestone: str, detail: str) -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=f"[{milestone}] {detail}",
-    )
 
 
 def _parse_optional_uuid(raw: str | None) -> UUID | None:
@@ -370,9 +367,59 @@ async def patch_note(
 async def generate_recap(
     book_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
     """Generate user-grounded recap script + bulbul:v4-flash MP3."""
-    raise _not_implemented("M4", f"audio recap not wired yet for {book_id}")
+    started = time.perf_counter()
+    with start_span(
+        "recap.generate",
+        attributes={"user.id": str(user_id), "book.id": str(book_id)},
+    ) as root_span:
+        try:
+            result = await generate_audio_recap(db=db, user_id=user_id, book_id=book_id)
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+        set_span_attributes(
+            root_span,
+            {
+                "book.chapter": result.up_to_chapter,
+                "total.latency_ms": int((time.perf_counter() - started) * 1000),
+            },
+        )
+        return result
+
+
+@app.get("/v1/books/{book_id}/recap/audio")
+async def get_recap_audio(
+    book_id: UUID,
+    up_to_chapter: int | None = None,
+    user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream the cached MP3 recap for the authenticated user."""
+    book = (
+        await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    ).scalar_one_or_none()
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
+
+    chapter = up_to_chapter if up_to_chapter is not None else book.current_chapter
+    cache_path = get_recap_cache_path(user_id, book.id, min(chapter, book.current_chapter))
+    if not cache_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Recap audio not generated yet for this chapter.",
+        )
+    return FileResponse(cache_path, media_type="audio/mpeg", filename=cache_path.name)
 
 
 @app.post("/v1/books/{book_id}/drafts", response_model=DraftVersionOut)
@@ -380,9 +427,43 @@ async def generate_draft(
     book_id: UUID,
     body: GenerateDraftRequest,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Run 3-agent drafting team (Outliner -> Writer -> Grounding Critic) -> v1."""
-    raise _not_implemented("M4", f"draft generation not wired yet for {book_id}")
+    """Run 3-agent drafting team (Outliner -> Writer -> Grounding Critic) -> vN."""
+    started = time.perf_counter()
+    with start_span(
+        "draft.generate",
+        attributes={"user.id": str(user_id), "book.id": str(book_id)},
+    ) as root_span:
+        try:
+            result = await run_generate_draft(
+                db=db,
+                user_id=user_id,
+                book_id=book_id,
+                platform=body.platform,
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+        book_row = (
+            await db.execute(select(Book.current_chapter).where(Book.id == book_id))
+        ).scalar_one_or_none()
+        set_span_attributes(
+            root_span,
+            {
+                "book.chapter": book_row,
+                "total.latency_ms": int((time.perf_counter() - started) * 1000),
+            },
+        )
+        return result
 
 
 @app.post("/v1/books/{book_id}/drafts/revise", response_model=DraftVersionOut)
@@ -390,9 +471,45 @@ async def revise_draft(
     book_id: UUID,
     body: ReviseDraftRequest,
     user_id: UUID = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
 ):
     """Apply user paragraph/global comment -> creates vN+1."""
-    raise _not_implemented("M4", f"draft revision not wired yet for {book_id}")
+    started = time.perf_counter()
+    with start_span(
+        "draft.revise",
+        attributes={"user.id": str(user_id), "book.id": str(book_id)},
+    ) as root_span:
+        try:
+            result = await run_revise_draft(
+                db=db,
+                user_id=user_id,
+                book_id=book_id,
+                comment=body.comment,
+                target_paragraph_id=body.target_paragraph_id,
+                platform=body.platform,
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+        book_row = (
+            await db.execute(select(Book.current_chapter).where(Book.id == book_id))
+        ).scalar_one_or_none()
+        set_span_attributes(
+            root_span,
+            {
+                "book.chapter": book_row,
+                "total.latency_ms": int((time.perf_counter() - started) * 1000),
+            },
+        )
+        return result
 
 
 @app.get("/v1/memory/user", response_model=list[UserMemoryOut])

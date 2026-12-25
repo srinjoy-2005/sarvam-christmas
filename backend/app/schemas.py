@@ -141,6 +141,7 @@ class RecapResponse(BaseModel):
     duration_seconds: int
     segments: list[RecapSegment]
     audio_url: str | None = None
+    audio_base64: str | None = None
 
 
 class GenerateDraftRequest(BaseModel):

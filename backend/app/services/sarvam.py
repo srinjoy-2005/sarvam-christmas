@@ -12,6 +12,7 @@ Endpoints per .agents/agents.md §5:
 
 from __future__ import annotations
 
+import base64
 import logging
 import time
 from dataclasses import dataclass, field
@@ -87,6 +88,13 @@ class PrismResult:
     raw_scores: dict[str, float] = field(default_factory=dict)
 
 
+@dataclass
+class TTSResult:
+    audio_bytes: bytes
+    latency_ms: int
+    char_count: int
+
+
 def resolve_audio_codec(filename: str | None, content_type: str | None) -> str | None:
     """Resolve saaras:v4 `input_audio_codec` from MIME type or file extension."""
     if content_type:
@@ -145,12 +153,15 @@ async def transcribe_audio(
         raise ValueError("Empty audio payload")
 
     codec = resolve_audio_codec(filename, content_type)
+    # saaras:v4 rejects "audio/m4a" (expects "audio/x-m4a" or "audio/mp4").
+    raw_mime = (content_type or "audio/x-m4a").split(";", 1)[0].strip().lower()
+    upload_mime = "audio/x-m4a" if raw_mime == "audio/m4a" else raw_mime
     started = time.perf_counter()
 
     with start_span("stt.saaras") as span:
         client = _get_sarvam_client()
         kwargs: dict[str, Any] = {
-            "file": (filename, audio_bytes, content_type or "audio/m4a"),
+            "file": (filename, audio_bytes, upload_mime),
             "model": MODELS["stt"],
             "mode": "codemix",
             "language_code": "unknown",
@@ -277,6 +288,8 @@ async def chat_completion(
     temperature: float = 0.2,
     tool_choice: str | None = None,
     response_format: dict[str, Any] | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
 ) -> Any:
     """OpenAI-compatible `/v2/chat/completions` wrapper for Sarvam Token Factory."""
     client = _get_openai_client()
@@ -290,6 +303,10 @@ async def chat_completion(
         kwargs["tool_choice"] = tool_choice or "auto"
     if response_format is not None:
         kwargs["response_format"] = response_format
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    if reasoning_effort is not None:
+        kwargs["reasoning_effort"] = reasoning_effort
     return await client.chat.completions.create(**kwargs)
 
 
@@ -304,3 +321,46 @@ async def create_embedding(text: str, model: str | None = None) -> list[float]:
         input=cleaned,
     )
     return [float(x) for x in resp.data[0].embedding]
+
+
+async def synthesize_speech(
+    text: str,
+    *,
+    note_count: int = 0,
+    speaker: str = "ishita_enhi_companion",
+    language_code: str = "en-IN",
+) -> TTSResult:
+    """Synthesize spoken recap audio as 24kHz MP3 via `bulbul:v4-flash`."""
+    payload_text = text.strip()[:2450]
+    if not payload_text:
+        raise ValueError("Cannot synthesize empty text")
+
+    started = time.perf_counter()
+    with start_span("tts.bulbul") as span:
+        client = _get_sarvam_client()
+        response = await client.text_to_speech.convert(
+            text=payload_text,
+            language_code=language_code,
+            speaker=speaker,
+            model=MODELS["tts"],
+            output_audio_codec="mp3",
+            speech_sample_rate=24000,
+        )
+        audios = getattr(response, "audios", None) or []
+        chunks = [base64.b64decode(item) for item in audios if item]
+        audio_bytes = b"".join(chunks)
+        latency_ms = int((time.perf_counter() - started) * 1000)
+
+        set_span_attributes(
+            span,
+            {
+                "recap.note_count": note_count,
+                "tts.char_count": len(payload_text),
+                "tts.latency_ms": latency_ms,
+            },
+        )
+        return TTSResult(
+            audio_bytes=audio_bytes,
+            latency_ms=latency_ms,
+            char_count=len(payload_text),
+        )
