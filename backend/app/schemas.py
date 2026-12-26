@@ -19,6 +19,19 @@ class DevLoginResponse(BaseModel):
     user_id: UUID
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+    display_name: str | None = None
+    preferred_language: str = "en-IN"
+    preferred_voice: str | None = None
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=1)
+
+
 class UserProfileOut(BaseModel):
     id: UUID
     email: str
@@ -35,6 +48,13 @@ class UserProfileOut(BaseModel):
     created_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user_id: UUID
+    user: UserProfileOut
 
 
 class UserProfilePatch(BaseModel):

@@ -144,21 +144,78 @@ export interface IntakeTurnResult {
   updates: IntakeUpdate[];
 }
 
-export const LANGUAGE_OPTIONS: { code: string; label: string; short: string }[] = [
-  { code: 'en-IN', label: 'English / Hinglish', short: 'EN' },
-  { code: 'hi-IN', label: 'Hindi / Hinglish', short: 'HI' },
-  { code: 'unknown', label: 'Auto-detect', short: 'Auto' },
+export interface LanguageOption {
+  code: string;
+  label: string;
+  native: string;
+  short: string;
+  ttsSupported: boolean;
+}
+
+export const LANGUAGE_OPTIONS: LanguageOption[] = [
+  { code: 'en-IN', label: 'English (India / Code-Mix)', native: 'EN', short: 'EN', ttsSupported: true },
+  { code: 'bn-IN', label: 'Bengali', native: 'বাংলা', short: 'BN', ttsSupported: true },
+  { code: 'hi-IN', label: 'Hindi', native: 'हिन्दी', short: 'HI', ttsSupported: true },
+  { code: 'ta-IN', label: 'Tamil', native: 'தமிழ்', short: 'TA', ttsSupported: true },
+  { code: 'te-IN', label: 'Telugu', native: 'తెలుగు', short: 'TE', ttsSupported: true },
+  { code: 'kn-IN', label: 'Kannada', native: 'ಕನ್ನಡ', short: 'KN', ttsSupported: true },
+  { code: 'ml-IN', label: 'Malayalam', native: 'മലയാളം', short: 'ML', ttsSupported: true },
+  { code: 'mr-IN', label: 'Marathi', native: 'मराठी', short: 'MR', ttsSupported: true },
+  { code: 'gu-IN', label: 'Gujarati', native: 'ગુજરાતી', short: 'GU', ttsSupported: true },
+  { code: 'pa-IN', label: 'Punjabi', native: 'ਪੰਜਾਬੀ', short: 'PA', ttsSupported: true },
+  { code: 'od-IN', label: 'Odia', native: 'ଓଡ଼ିଆ', short: 'OD', ttsSupported: true },
+  { code: 'as-IN', label: 'Assamese', native: 'অসমীয়া', short: 'AS', ttsSupported: false },
+  { code: 'ur-IN', label: 'Urdu', native: 'اردو', short: 'UR', ttsSupported: false },
+  { code: 'ne-IN', label: 'Nepali', native: 'नेपाली', short: 'NE', ttsSupported: false },
+  { code: 'kok-IN', label: 'Konkani', native: 'कोंकणी', short: 'KOK', ttsSupported: false },
+  { code: 'ks-IN', label: 'Kashmiri', native: 'कॉशुर', short: 'KS', ttsSupported: false },
+  { code: 'sd-IN', label: 'Sindhi', native: 'سنڌي', short: 'SD', ttsSupported: false },
+  { code: 'sa-IN', label: 'Sanskrit', native: 'संस्कृतम्', short: 'SA', ttsSupported: false },
+  { code: 'sat-IN', label: 'Santali', native: 'ᱥᱟᱱᱛᱟᱲᱤ', short: 'SAT', ttsSupported: false },
+  { code: 'mni-IN', label: 'Manipuri', native: 'মৈতৈলোন্', short: 'MNI', ttsSupported: false },
+  { code: 'brx-IN', label: 'Bodo', native: 'बड़ो', short: 'BRX', ttsSupported: false },
+  { code: 'mai-IN', label: 'Maithili', native: 'मैथिली', short: 'MAI', ttsSupported: false },
+  { code: 'doi-IN', label: 'Dogri', native: 'डोगरी', short: 'DOI', ttsSupported: false },
+  { code: 'unknown', label: 'Auto-detect', native: 'Auto', short: 'AUTO', ttsSupported: false },
 ];
 
-export const BULBUL_VOICES: { id: string; label: string; vibe: string }[] = [
-  { id: 'ishita_enhi_companion', label: 'Ishita', vibe: 'Warm · EN/HI' },
-  { id: 'shubh_enhi_companion', label: 'Shubh', vibe: 'Calm · EN/HI' },
-  { id: 'sanchita_enhi_companion', label: 'Sanchita', vibe: 'Soft · EN/HI' },
-  { id: 'simran_enhi_companion', label: 'Simran', vibe: 'Expressive · EN/HI' },
-  { id: 'shalini_enhi_companion', label: 'Shalini', vibe: 'Chatty · EN/HI' },
-  { id: 'shubh_en_audiobook', label: 'Shubh Read', vibe: 'Literary · EN' },
-  { id: 'aditi_en_stories', label: 'Aditi', vibe: 'Storyteller · EN' },
-  { id: 'dev_en_conversational', label: 'Dev', vibe: 'Friendly · EN' },
-  { id: 'roopa_hi_companion', label: 'Roopa', vibe: 'Companion · HI' },
-  { id: 'ratan_hi_latenight_warm', label: 'Ratan', vibe: 'Late-night · HI' },
+export const DEFAULT_VOICE_FOR_LANGUAGE: Record<string, string> = {
+  'en-IN': 'ishita_enhi_companion',
+  'hi-IN': 'ishita_enhi_companion',
+  'bn-IN': 'roopa_bn_conversational',
+  'ta-IN': 'gokul_ta_narration',
+  'te-IN': 'kavitha_te_conversation',
+  'kn-IN': 'chaitra_kn_conversation',
+  'mr-IN': 'ishita_mr_conversational',
+  'gu-IN': 'bhavik_gu_conversation',
+  'pa-IN': 'anand_pa_conversation',
+};
+
+export function defaultVoiceForLanguage(code: string): string {
+  return DEFAULT_VOICE_FOR_LANGUAGE[code] ?? 'ishita_enhi_companion';
+}
+
+export function getLanguageOption(code: string | null | undefined): LanguageOption {
+  return (
+    LANGUAGE_OPTIONS.find((o) => o.code === code) ?? LANGUAGE_OPTIONS[0]
+  );
+}
+
+export const BULBUL_VOICES: { id: string; label: string; vibe: string; lang?: string }[] = [
+  { id: 'ishita_enhi_companion', label: 'Ishita', vibe: 'Warm · EN/HI', lang: 'en-IN' },
+  { id: 'shubh_enhi_companion', label: 'Shubh', vibe: 'Calm · EN/HI', lang: 'en-IN' },
+  { id: 'sanchita_enhi_companion', label: 'Sanchita', vibe: 'Soft · EN/HI', lang: 'en-IN' },
+  { id: 'simran_enhi_companion', label: 'Simran', vibe: 'Expressive · EN/HI', lang: 'en-IN' },
+  { id: 'roopa_bn_conversational', label: 'Roopa BN', vibe: 'Warm · বাংলা', lang: 'bn-IN' },
+  { id: 'arnab_bn_conversation', label: 'Arnab BN', vibe: 'Friendly · বাংলা', lang: 'bn-IN' },
+  { id: 'gokul_ta_narration', label: 'Gokul TA', vibe: 'Story · தமிழ்', lang: 'ta-IN' },
+  { id: 'kavitha_te_conversation', label: 'Kavitha TE', vibe: 'Warm · తెలుగు', lang: 'te-IN' },
+  { id: 'chaitra_kn_conversation', label: 'Chaitra KN', vibe: 'Calm · ಕನ್ನಡ', lang: 'kn-IN' },
+  { id: 'ishita_mr_conversational', label: 'Ishita MR', vibe: 'Warm · मराठी', lang: 'mr-IN' },
+  { id: 'bhavik_gu_conversation', label: 'Bhavik GU', vibe: 'Friendly · ગુજરાતી', lang: 'gu-IN' },
+  { id: 'anand_pa_conversation', label: 'Anand PA', vibe: 'Warm · ਪੰਜਾਬੀ', lang: 'pa-IN' },
+  { id: 'shubh_en_audiobook', label: 'Shubh Read', vibe: 'Literary · EN', lang: 'en-IN' },
+  { id: 'aditi_en_stories', label: 'Aditi', vibe: 'Storyteller · EN', lang: 'en-IN' },
+  { id: 'roopa_hi_companion', label: 'Roopa HI', vibe: 'Companion · HI', lang: 'hi-IN' },
+  { id: 'ratan_hi_latenight_warm', label: 'Ratan HI', vibe: 'Late-night · HI', lang: 'hi-IN' },
 ];

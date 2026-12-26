@@ -11,8 +11,7 @@ import logging
 import time
 from collections import deque
 from contextlib import nullcontext
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
 
 from app.config import BACKEND_DIR, get_settings
@@ -33,7 +32,7 @@ _LOG_FILE = BACKEND_DIR / "logs" / "events.jsonl"
 def record_trace_event(event: dict[str, Any]) -> None:
     """Append a structured trace/request/client record to memory and backend/logs/events.jsonl."""
     payload = {
-        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
         **event,
     }
     _recent_events.appendleft(payload)

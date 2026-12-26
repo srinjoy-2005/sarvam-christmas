@@ -20,7 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import AsyncSessionLocal
 from app.models import BookMemory, UserMemory
-from app.services.sarvam import MODELS, chat_completion, create_embedding
+from app.services.sarvam import (
+    MODELS,
+    chat_completion,
+    create_embedding,
+    language_name_for_code,
+)
 from app.tracing import set_span_attributes, start_span
 
 logger = logging.getLogger(__name__)
@@ -52,7 +57,7 @@ Given a reader's raw utterance (English, Hinglish, or Indic code-mixed) and opti
 }
 
 Rules:
-1. `cleaned_note`: Distill the core insight, reaction, or theory into a clean, natural 1–2 sentence reading note grounded strictly in `raw_transcript` and the recent turn context (keep verbatim only when tagged `QUOTE`). Strip filler/STT noise and never introduce external book facts, characters, or spoilers.
+1. `cleaned_note`: Distill the core insight, reaction, or theory into a clean, natural 1–2 sentence reading note grounded strictly in `raw_transcript` and the recent turn context (keep verbatim only when tagged `QUOTE`). Preserve the reader's script and code-mixing (e.g. Bengali/Benglish, Hindi/Hinglish); NEVER translate or convert into a different Indic script. Strip filler/STT noise and never introduce external book facts, characters, or spoilers.
 2. `tags`: Pick 0–3 tags strictly from: ["THEORY", "QUOTE", "REACTION", "CRITIQUE"].
 3. `should_save`: Set to false ONLY if the input is pure noise/test/empty command with no reading content.
 4. `user_memory_candidates`: Extract ONLY durable cross-book traits about HOW the reader writes/thinks/reads (tone, style, taste, preferred comparisons). NEVER put book-specific plot points, character names, or chapter events into `user_memory_candidates`. Assign calibrated confidence (0.0–1.0); only explicit, clear traits deserve >= 0.80.
@@ -138,6 +143,7 @@ async def run_memory_router(
     user_id: UUID,
     book_title: str | None = None,
     recent_context: str | None = None,
+    preferred_language: str | None = None,
     completion_fn: Callable[..., Awaitable[Any]] | None = None,
     embedding_fn: Callable[[str], Awaitable[list[float]]] | None = None,
 ) -> MemoryRouterResult | None:
@@ -156,6 +162,11 @@ async def run_memory_router(
 
     context = f"Book: {book_title} | Chapter: {note.chapter}" if book_title else f"Chapter: {note.chapter}"
     user_payload = f"{context}"
+    if preferred_language and preferred_language != "unknown":
+        user_payload += (
+            f"\nReader language preference: {language_name_for_code(preferred_language)} "
+            f"({preferred_language}) — preserve this language/script."
+        )
     if recent_context and recent_context.strip():
         user_payload += f"\nRecent conversation:\n{recent_context.strip()}"
     user_payload += f"\nRaw transcript: {note.raw_transcript}"
@@ -299,6 +310,7 @@ async def run_memory_router_background(
     user_id: UUID,
     book_title: str | None = None,
     recent_context: str | None = None,
+    preferred_language: str | None = None,
 ) -> None:
     """FastAPI BackgroundTasks entrypoint using a fresh DB session."""
     try:
@@ -309,6 +321,7 @@ async def run_memory_router_background(
                 user_id=user_id,
                 book_title=book_title,
                 recent_context=recent_context,
+                preferred_language=preferred_language,
             )
     except Exception:
         logger.exception("Background memory router failed for note %s", note_id)

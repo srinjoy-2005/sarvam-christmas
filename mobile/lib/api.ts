@@ -88,7 +88,16 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    const err = new Error(text || `HTTP ${res.status}`);
+    let message = text || `Request failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed.detail === 'string') {
+        message = parsed.detail;
+      }
+    } catch {
+      // Keep raw text when response isn't JSON
+    }
+    const err = new Error(message);
     reportClientError(`apiFetch:${rest.method ?? 'GET'} ${path}`, err, {
       status: res.status,
     });
@@ -397,6 +406,33 @@ export function mapIntakeTurn(raw: ApiIntakeTurn): IntakeTurnResult {
 
 // ─── Endpoint Helpers ────────────────────────────────────────────────────────
 
+export interface AuthPayload {
+  access_token: string;
+  token_type: string;
+  user_id: string;
+  user: ApiUserProfile;
+}
+
+export function registerApi(payload: {
+  email: string;
+  password: string;
+  display_name?: string;
+  preferred_language: string;
+  preferred_voice?: string;
+}) {
+  return apiFetch<AuthPayload>('/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginApi(payload: { email: string; password: string }) {
+  return apiFetch<AuthPayload>('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function devLogin(email: string) {
   return apiFetch<{ access_token: string; token_type: string; user_id: string }>(
     '/v1/auth/dev-login',
@@ -523,15 +559,26 @@ export async function postIntakeTurn(
     }
   }
 
-  // Audio upload on web: convert blob URL to a real Blob before appending to FormData
+  // Audio upload on web: convert blob URL to a real Blob and match its real MIME extension
   try {
     const blobRes = await fetch(params.audioUri);
     const blob = await blobRes.blob();
+    const mime = (blob.type || params.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+    const ext = mime.includes('webm')
+      ? 'webm'
+      : mime.includes('ogg')
+      ? 'ogg'
+      : mime.includes('wav')
+      ? 'wav'
+      : mime.includes('mpeg') || mime.includes('mp3')
+      ? 'mp3'
+      : 'm4a';
+    const fileName = `recording.${ext}`;
     const form = new FormData();
     for (const [k, v] of Object.entries(parameters)) {
       form.append(k, v);
     }
-    form.append('audio', blob, params.fileName ?? 'recording.m4a');
+    form.append('audio', blob, fileName);
 
     return await apiFetch<ApiIntakeTurn>('/v1/intake/turn', {
       method: 'POST',
