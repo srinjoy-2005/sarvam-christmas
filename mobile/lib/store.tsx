@@ -8,11 +8,11 @@ import React, {
 } from 'react';
 import {
   deleteUserMemoryApi,
-  devLogin,
   fetchBookNotesApi,
   fetchBootstrap,
   generateDraftApi,
   generateRecapApi,
+  loginApi,
   mapBook,
   mapDraft,
   mapIntakeTurn,
@@ -23,6 +23,7 @@ import {
   patchNoteApi,
   patchProfileApi,
   postIntakeTurn,
+  registerApi,
   reviseDraftApi,
 } from './api';
 import {
@@ -76,7 +77,14 @@ interface MarginStoreValue {
   isLoading: boolean;
   error: string | null;
   clearError: () => void;
-  signIn: (email: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  register: (payload: {
+    email: string;
+    password: string;
+    displayName?: string;
+    preferredLanguage: string;
+    preferredVoice?: string;
+  }) => Promise<void>;
   signOut: () => Promise<void>;
   refreshBootstrap: () => Promise<void>;
   books: Book[];
@@ -226,22 +234,64 @@ export function MarginStoreProvider({ children }: { children: React.ReactNode })
   }, [hydrateWithToken]);
 
   const signIn = useCallback(
-    async (email: string) => {
+    async (email: string, password: string) => {
       const normalized = email.trim().toLowerCase();
-      if (!normalized) throw new Error('Enter an email address');
+      if (!normalized || !password) throw new Error('Enter your email and password');
       setIsLoading(true);
       setError(null);
       try {
-        const res = await devLogin(normalized);
+        const res = await loginApi({ email: normalized, password });
         await Promise.all([
           setSessionToken(res.access_token),
           setSessionEmail(normalized),
         ]);
         setToken(res.access_token);
         setUserEmail(normalized);
+        setProfile(mapProfile(res.user));
         await hydrateWithToken(res.access_token);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Sign-in failed';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [hydrateWithToken]
+  );
+
+  const register = useCallback(
+    async (payload: {
+      email: string;
+      password: string;
+      displayName?: string;
+      preferredLanguage: string;
+      preferredVoice?: string;
+    }) => {
+      const normalized = payload.email.trim().toLowerCase();
+      if (!normalized || !payload.password) {
+        throw new Error('Email and password are required');
+      }
+      setIsLoading(true);
+      setError(null);
+      try {
+        const res = await registerApi({
+          email: normalized,
+          password: payload.password,
+          display_name: payload.displayName?.trim() || undefined,
+          preferred_language: payload.preferredLanguage,
+          preferred_voice: payload.preferredVoice,
+        });
+        await Promise.all([
+          setSessionToken(res.access_token),
+          setSessionEmail(normalized),
+        ]);
+        setToken(res.access_token);
+        setUserEmail(normalized);
+        setProfile(mapProfile(res.user));
+        await hydrateWithToken(res.access_token);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Registration failed';
         setError(msg);
         throw err;
       } finally {
@@ -482,6 +532,7 @@ export function MarginStoreProvider({ children }: { children: React.ReactNode })
       error,
       clearError: () => setError(null),
       signIn,
+      register,
       signOut,
       refreshBootstrap,
       books,
@@ -547,6 +598,7 @@ export function MarginStoreProvider({ children }: { children: React.ReactNode })
       isLoading,
       error,
       signIn,
+      register,
       signOut,
       refreshBootstrap,
       books,

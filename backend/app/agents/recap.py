@@ -21,7 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Book, BookMemory
 from app.schemas import RecapResponse, RecapSegment
-from app.services.sarvam import MODELS, TTSResult, chat_completion, synthesize_speech
+from app.services.sarvam import (
+    MODELS,
+    TTSResult,
+    chat_completion,
+    language_name_for_code,
+    synthesize_speech,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -147,8 +153,16 @@ async def generate_audio_recap(
     ]
     valid_ids = {n.id for n in notes}
 
+    recap_prompt = RECAP_SCRIPT_SYSTEM_PROMPT
+    if language_code and language_code not in ("unknown", "en-IN"):
+        lang_name = language_name_for_code(language_code)
+        recap_prompt += (
+            f"\n- Write the spoken recap segments naturally in {lang_name} ({language_code}) "
+            f"(keeping English book titles where natural)."
+        )
+
     messages = [
-        {"role": "system", "content": RECAP_SCRIPT_SYSTEM_PROMPT},
+        {"role": "system", "content": recap_prompt},
         {
             "role": "user",
             "content": json.dumps(

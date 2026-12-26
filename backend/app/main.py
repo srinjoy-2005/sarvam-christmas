@@ -16,7 +16,7 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,11 +29,17 @@ from app.agents.memory import (
     run_memory_router_background,
 )
 from app.agents.recap import generate_audio_recap, get_recap_cache_path
-from app.auth import create_access_token, get_current_user_id
+from app.auth import (
+    create_access_token,
+    get_current_user_id,
+    hash_password,
+    verify_password,
+)
 from app.config import get_settings
 from app.db import get_db
 from app.models import Book, BookMemory, DraftVersion, User, UserMemory
 from app.schemas import (
+    AuthResponse,
     BookMemoryOut,
     BookMemoryPatch,
     BookOut,
@@ -44,21 +50,29 @@ from app.schemas import (
     DraftVersionOut,
     GenerateDraftRequest,
     IntakeTurnResponse,
+    LoginRequest,
     RecapResponse,
+    RegisterRequest,
     ReviseDraftRequest,
     UserMemoryOut,
     UserProfileOut,
     UserProfilePatch,
 )
-from app.services.sarvam import synthesize_speech, transcribe_audio
+from app.services.sarvam import (
+    SARVAM_LANGUAGES,
+    default_voice_for_language,
+    synthesize_speech,
+    transcribe_audio,
+    tts_lang_for_preference,
+)
 from app.tracing import (
     get_recent_trace_events,
     init_tracing,
-    logger as trace_logger,
     record_trace_event,
     set_span_attributes,
     start_span,
 )
+from app.tracing import logger as trace_logger
 
 settings = get_settings()
 
@@ -85,6 +99,16 @@ app.add_middleware(
 )
 
 
+def _cors_headers_for_request(request: Request) -> dict[str, str]:
+    origin = request.headers.get("origin")
+    if origin and origin in settings.cors_origin_list:
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+        }
+    return {}
+
+
 @app.middleware("http")
 async def request_trace_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid4().hex[:8]
@@ -106,7 +130,7 @@ async def request_trace_middleware(request: Request, call_next):
 
     try:
         response = await call_next(request)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - return JSON with CORS headers on unhandled errors
         latency_ms = int((time.perf_counter() - started) * 1000)
         trace_logger.error(
             "REQ  [%s] <-- 500 %s %s (%dms) error=%s: %s",
@@ -129,7 +153,12 @@ async def request_trace_middleware(request: Request, call_next):
                 "error": f"{type(exc).__name__}: {exc}",
             }
         )
-        raise
+        headers = {"X-Request-ID": request_id, **_cors_headers_for_request(request)}
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": f"Internal server error: {type(exc).__name__}: {exc}"},
+            headers=headers,
+        )
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     response.headers["X-Request-ID"] = request_id
@@ -235,10 +264,81 @@ async def dev_login(
     return DevLoginResponse(access_token=token, user_id=user.id)
 
 
+@app.post("/v1/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    body: RegisterRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Create a new reader account with preferred Sarvam language & matching voice."""
+    normalized_email = body.email.strip().lower()
+    if "@" not in normalized_email or "." not in normalized_email.split("@", 1)[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid email address.",
+        )
+
+    existing = (
+        await db.execute(select(User).where(User.email == normalized_email))
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. Please sign in.",
+        )
+
+    pref_lang = body.preferred_language.strip() if body.preferred_language else "en-IN"
+    if pref_lang not in SARVAM_LANGUAGES:
+        pref_lang = "en-IN"
+    pref_voice = (body.preferred_voice or "").strip() or default_voice_for_language(pref_lang)
+
+    user = User(
+        id=uuid4(),
+        email=normalized_email,
+        password_hash=hash_password(body.password),
+        display_name=(body.display_name or "").strip() or None,
+        preferred_language=pref_lang,
+        preferred_voice=pref_voice,
+        auto_speak_replies=True,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    profile = await _build_user_profile(db, user.id)
+    assert profile is not None
+    token = create_access_token(user.id)
+    return AuthResponse(access_token=token, user_id=user.id, user=profile)
+
+
+@app.post("/v1/auth/login", response_model=AuthResponse)
+async def login(
+    body: LoginRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticate an existing reader with email & password."""
+    normalized_email = body.email.strip().lower()
+    user = (
+        await db.execute(select(User).where(User.email == normalized_email))
+    ).scalar_one_or_none()
+    if user is None or not user.password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+
+    profile = await _build_user_profile(db, user.id)
+    assert profile is not None
+    token = create_access_token(user.id)
+    return AuthResponse(access_token=token, user_id=user.id, user=profile)
+
+
 def _tts_lang_for_preference(pref: str | None) -> str:
-    if not pref or pref == "unknown":
-        return "en-IN"
-    return pref if pref in ("en-IN", "hi-IN", "bn-IN", "gu-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN") else "en-IN"
+    return tts_lang_for_preference(pref)
 
 
 async def _build_user_profile(db: AsyncSession, user_id: UUID) -> UserProfileOut | None:
@@ -448,12 +548,24 @@ async def intake_turn(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail="Uploaded audio file is empty.",
                 )
-            stt = await transcribe_audio(
-                audio_bytes=audio_bytes,
-                filename=audio.filename or "recording.m4a",
-                content_type=audio.content_type or "audio/m4a",
-                language_code=pref_lang,
-            )
+            try:
+                stt = await transcribe_audio(
+                    audio_bytes=audio_bytes,
+                    filename=audio.filename or "recording.m4a",
+                    content_type=audio.content_type or "audio/m4a",
+                    language_code=pref_lang,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(exc),
+                ) from exc
+            except Exception as exc:
+                trace_logger.error("STT failed: %s: %s", type(exc).__name__, exc)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Speech transcription failed: {exc}",
+                ) from exc
             detected_lang = stt.detected_lang
             utterance = stt.transcript or utterance
 
@@ -501,7 +613,7 @@ async def intake_turn(
                                     "text": str(item.get("text") or ""),
                                 }
                             )
-            except Exception:
+            except Exception:  # noqa: BLE001 - ignore malformed history JSON from client
                 parsed_history = []
 
         recent_context_str = "\n".join(
@@ -516,6 +628,7 @@ async def intake_turn(
             utterance=utterance,
             active_book_id=active_book_id,
             detected_lang=detected_lang,
+            preferred_language=pref_lang,
             idempotency_note_id=effective_note_id,
             history=parsed_history or None,
             turns_since_last_followup=turns_since_last_followup,
@@ -528,13 +641,14 @@ async def intake_turn(
                 user_id=user_id,
                 book_title=result.active_book.title if result.active_book else None,
                 recent_context=recent_context_str or None,
+                preferred_language=pref_lang,
             )
 
         if should_speak and audio is not None:
             result.reply_audio_base64 = await _maybe_synthesize_reply(
                 result.reply_text,
                 speaker=pref_voice,
-                language_code=detected_lang or pref_lang,
+                language_code=pref_lang if pref_lang != "unknown" else (detected_lang or "en-IN"),
                 enabled=True,
             )
 

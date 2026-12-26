@@ -6,6 +6,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
+  password_hash TEXT,
   display_name TEXT,
   avatar_url TEXT,
   bio TEXT,

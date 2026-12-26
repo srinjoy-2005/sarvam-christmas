@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   Edit3,
+  Globe,
   Mic,
   Send,
   Sparkles,
@@ -30,11 +31,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackButton, HomeButton } from '../components/BackButton';
 import { MonoBadge } from '../components/Badges';
+import { LanguagePickerModal } from '../components/LanguagePicker';
 import { ProfileButton } from '../components/ProfileButton';
 import { Waveform } from '../components/Waveform';
 import { deleteTempRecording, saveReplyAudioBase64 } from '../lib/audio';
 import { useMarginStore } from '../lib/store';
-import { IntakeTurnResult } from '../lib/types';
+import {
+  defaultVoiceForLanguage,
+  getLanguageOption,
+  IntakeTurnResult,
+} from '../lib/types';
+
+const MAX_RECORDING_SEC = 45;
+const WARN_RECORDING_SEC = 38;
 
 interface ConversationTurn {
   id: string;
@@ -56,6 +65,7 @@ export default function CaptureScreen() {
     submitIntakeTurn,
     updateNoteText,
     answerNoteFollowup,
+    updateProfile,
   } = useMarginStore();
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -67,6 +77,16 @@ export default function CaptureScreen() {
   const [textInput, setTextInput] = useState('');
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [sessionLang, setSessionLang] = useState<string>(
+    profile?.preferredLanguage ?? 'en-IN'
+  );
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (profile?.preferredLanguage) {
+      setSessionLang(profile.preferredLanguage);
+    }
+  }, [profile?.preferredLanguage]);
 
   // Inline note edit & follow-up state per turn
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
@@ -76,8 +96,18 @@ export default function CaptureScreen() {
 
   useEffect(() => {
     if (!isRecording) return;
-    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    const timer = setInterval(() => {
+      setElapsedSec((s) => {
+        const next = s + 1;
+        if (next >= MAX_RECORDING_SEC) {
+          void stopAndSubmitAudio();
+          return MAX_RECORDING_SEC;
+        }
+        return next;
+      });
+    }, 1000);
     return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRecording]);
 
   const scrollToBottom = () => {
@@ -193,12 +223,13 @@ export default function CaptureScreen() {
         throw new Error('No audio file recorded.');
       }
       const { history, turnsSinceLastFollowup } = buildTurnContext();
-      // Speech language comes automatically from user's Profile preference
+      // Send explicit session language code so saaras:v4 locks accurately (e.g. bn-IN)
       const res = await submitIntakeTurn({
         audioUri: uri,
-        fileName: 'recording.m4a',
-        mimeType: 'audio/m4a',
+        fileName: Platform.OS === 'web' ? 'recording.webm' : 'recording.m4a',
+        mimeType: Platform.OS === 'web' ? 'audio/webm' : 'audio/m4a',
         activeBookId: activeBook?.id,
+        languageCode: sessionLang,
         history,
         turnsSinceLastFollowup,
       });
@@ -222,6 +253,7 @@ export default function CaptureScreen() {
       const res = await submitIntakeTurn({
         text: trimmed,
         activeBookId: activeBook?.id,
+        languageCode: sessionLang,
         speakReply: false,
         history,
         turnsSinceLastFollowup,
@@ -275,6 +307,8 @@ export default function CaptureScreen() {
 
   const mins = Math.floor(elapsedSec / 60);
   const secs = String(elapsedSec % 60).padStart(2, '0');
+  const nearLimit = elapsedSec >= WARN_RECORDING_SEC;
+  const activeLangOpt = getLanguageOption(sessionLang);
 
   return (
     <SafeAreaView className="flex-1 bg-background" edges={['top', 'bottom']}>
@@ -304,6 +338,23 @@ export default function CaptureScreen() {
               <HomeButton size={36} />
               <ProfileButton size={36} />
             </View>
+          </View>
+
+          {/* Compact Language Lock Strip */}
+          <View className="flex-row items-center justify-between">
+            <Pressable
+              onPress={() => setLangPickerOpen(true)}
+              className="flex-row items-center gap-1.5 px-gutter-md py-1 rounded-full bg-primary-soft border border-primary/20 active:opacity-80"
+            >
+              <Globe size={12} color="#005552" />
+              <Text className="font-mono-bold text-[10px] text-on-primary-soft">
+                {activeLangOpt.native} · {activeLangOpt.short}
+              </Text>
+              <ChevronDown size={11} color="#004340" />
+            </Pressable>
+            <Text className="font-mono text-[10px] text-muted">
+              Max 0:45 voice note
+            </Text>
           </View>
 
           {/* Turn-Based Conversational Thread */}
@@ -526,11 +577,19 @@ export default function CaptureScreen() {
           {/* Bottom Composer: Type + Mic / Stop */}
           <View className="gap-gutter-sm border-t border-line pt-gutter-sm">
             {isRecording ? (
-              <View className="bg-surface border border-terracotta/40 rounded-full px-gutter-md py-2 flex-row items-center justify-between gap-gutter-sm">
+              <View
+                className={`bg-surface rounded-full px-gutter-md py-2 flex-row items-center justify-between gap-gutter-sm border ${
+                  nearLimit ? 'border-danger' : 'border-terracotta/40'
+                }`}
+              >
                 <View className="flex-row items-center gap-gutter-sm">
                   <Waveform active />
-                  <Text className="font-mono-bold text-mono-sm text-terracotta">
-                    {mins}:{secs}
+                  <Text
+                    className={`font-mono-bold text-mono-sm ${
+                      nearLimit ? 'text-danger' : 'text-terracotta'
+                    }`}
+                  >
+                    {mins}:{secs} / 0:45
                   </Text>
                 </View>
                 <Pressable
@@ -579,6 +638,21 @@ export default function CaptureScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <LanguagePickerModal
+        visible={langPickerOpen}
+        selectedCode={sessionLang}
+        onSelect={(opt) => {
+          setSessionLang(opt.code);
+          void updateProfile({
+            preferred_language: opt.code,
+            preferred_voice: defaultVoiceForLanguage(opt.code),
+          }).catch(() => {});
+        }}
+        onClose={() => setLangPickerOpen(false)}
+        title="Voice & Reply Language"
+        subtitle="Locking your language (e.g. Bengali) prevents wrong-script transcription while keeping English code-mixing."
+      />
     </SafeAreaView>
   );
 }

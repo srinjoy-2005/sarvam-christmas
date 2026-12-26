@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Check, LogOut, MapPin, Mic, User, Volume2 } from 'lucide-react-native';
+import { Check, ChevronDown, Globe, LogOut, MapPin, Mic, User, Volume2 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,8 +12,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackButton, HomeButton } from '../components/BackButton';
+import { LanguagePickerModal } from '../components/LanguagePicker';
 import { useMarginStore } from '../lib/store';
-import { BULBUL_VOICES, LANGUAGE_OPTIONS } from '../lib/types';
+import {
+  BULBUL_VOICES,
+  defaultVoiceForLanguage,
+  getLanguageOption,
+} from '../lib/types';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -34,6 +39,7 @@ export default function ProfileScreen() {
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [langModalVisible, setLangModalVisible] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -239,32 +245,25 @@ export default function ProfileScreen() {
 
           <View className="gap-gutter-sm">
             <Text className="font-mono-bold text-[11px] text-muted">
-              SPEECH LANGUAGE (SAARAS:V4)
+              SPEECH &amp; RESPONSE LANGUAGE (SAARAS:V4)
             </Text>
-            <View className="flex-row flex-wrap gap-gutter-sm">
-              {LANGUAGE_OPTIONS.map((opt) => {
-                const active = preferredLanguage === opt.code;
-                return (
-                  <Pressable
-                    key={opt.code}
-                    onPress={() => setPreferredLanguage(opt.code)}
-                    className={`px-gutter-md py-2 rounded-full ${
-                      active
-                        ? 'bg-primary'
-                        : 'bg-surface-2 border border-line'
-                    }`}
-                  >
-                    <Text
-                      className={`font-label text-label-sm ${
-                        active ? 'text-on-primary' : 'text-ink'
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <Pressable
+              onPress={() => setLangModalVisible(true)}
+              className="flex-row items-center justify-between bg-background border border-line rounded-md px-gutter-md py-3 active:bg-surface-2"
+            >
+              <View className="flex-row items-center gap-gutter-sm flex-1">
+                <Globe size={16} color="#005552" />
+                <View className="flex-1">
+                  <Text className="font-label text-label-md text-ink">
+                    {getLanguageOption(preferredLanguage).label}
+                  </Text>
+                  <Text className="font-mono text-[10px] text-muted">
+                    {getLanguageOption(preferredLanguage).native} · {preferredLanguage}
+                  </Text>
+                </View>
+              </View>
+              <ChevronDown size={16} color="#67635C" />
+            </Pressable>
           </View>
 
           <View className="gap-gutter-sm">
@@ -360,6 +359,16 @@ export default function ProfileScreen() {
           <Text className="font-label text-label-md text-ink-2">Sign out</Text>
         </Pressable>
       </ScrollView>
+
+      <LanguagePickerModal
+        visible={langModalVisible}
+        selectedCode={preferredLanguage}
+        onSelect={(opt) => {
+          setPreferredLanguage(opt.code);
+          setPreferredVoice(defaultVoiceForLanguage(opt.code));
+        }}
+        onClose={() => setLangModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }

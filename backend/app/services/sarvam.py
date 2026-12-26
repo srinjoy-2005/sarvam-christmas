@@ -14,8 +14,12 @@ from __future__ import annotations
 
 import base64
 import logging
+import shutil
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
@@ -36,6 +40,84 @@ MODELS = {
     "critic": "deepseekv4.1-flash-1214",
     "tts": "bulbul:v4-flash",
 }
+
+MAX_AUDIO_DURATION_SEC = 45.0
+STT_CHUNK_DURATION_SEC = 25
+
+# All languages supported by Sarvam saaras:v4 (plus auto-detect "unknown").
+SARVAM_LANGUAGES: dict[str, str] = {
+    "en-IN": "English",
+    "bn-IN": "Bengali",
+    "hi-IN": "Hindi",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "od-IN": "Odia",
+    "pa-IN": "Punjabi",
+    "as-IN": "Assamese",
+    "ur-IN": "Urdu",
+    "ne-IN": "Nepali",
+    "kok-IN": "Konkani",
+    "ks-IN": "Kashmiri",
+    "sd-IN": "Sindhi",
+    "sa-IN": "Sanskrit",
+    "sat-IN": "Santali",
+    "mni-IN": "Manipuri",
+    "brx-IN": "Bodo",
+    "mai-IN": "Maithili",
+    "doi-IN": "Dogri",
+    "unknown": "Auto-detect",
+}
+
+DEFAULT_VOICE_FOR_LANGUAGE: dict[str, str] = {
+    "en-IN": "ishita_enhi_companion",
+    "hi-IN": "ishita_enhi_companion",
+    "bn-IN": "roopa_bn_conversational",
+    "ta-IN": "gokul_ta_narration",
+    "te-IN": "kavitha_te_conversation",
+    "kn-IN": "chaitra_kn_conversation",
+    "ml-IN": "ishita_enhi_companion",
+    "mr-IN": "ishita_mr_conversational",
+    "gu-IN": "bhavik_gu_conversation",
+    "od-IN": "ishita_enhi_companion",
+    "pa-IN": "anand_pa_conversation",
+}
+
+TTS_SUPPORTED_LANGUAGES: set[str] = {
+    "bn-IN",
+    "en-IN",
+    "gu-IN",
+    "hi-IN",
+    "kn-IN",
+    "ml-IN",
+    "mr-IN",
+    "od-IN",
+    "pa-IN",
+    "ta-IN",
+    "te-IN",
+}
+
+
+def language_name_for_code(code: str | None) -> str:
+    if not code:
+        return "English"
+    return SARVAM_LANGUAGES.get(code.strip(), "English")
+
+
+def default_voice_for_language(code: str | None) -> str:
+    if not code:
+        return "ishita_enhi_companion"
+    return DEFAULT_VOICE_FOR_LANGUAGE.get(code.strip(), "ishita_enhi_companion")
+
+
+def tts_lang_for_preference(pref: str | None) -> str:
+    if not pref or pref == "unknown":
+        return "en-IN"
+    cleaned = pref.strip()
+    return cleaned if cleaned in TTS_SUPPORTED_LANGUAGES else "en-IN"
 
 GateDecision = Literal["log_only", "ask_one_question"]
 
@@ -143,13 +225,141 @@ def _extract_duration_ms(response: Any, fallback_ms: int) -> int:
     return fallback_ms
 
 
+def _guess_suffix(filename: str | None, content_type: str | None) -> str:
+    if filename:
+        for ext in _EXT_TO_CODEC:
+            if filename.lower().endswith(ext):
+                return ext
+    if content_type:
+        mime = content_type.split(";", 1)[0].strip().lower()
+        mapping = {
+            "audio/webm": ".webm",
+            "audio/ogg": ".ogg",
+            "audio/mp4": ".mp4",
+            "audio/m4a": ".m4a",
+            "audio/x-m4a": ".m4a",
+            "audio/mpeg": ".mp3",
+            "audio/mp3": ".mp3",
+            "audio/wav": ".wav",
+            "audio/x-wav": ".wav",
+            "audio/aac": ".aac",
+        }
+        if mime in mapping:
+            return mapping[mime]
+    return ".m4a"
+
+
+def _probe_audio_duration_sec(audio_bytes: bytes, suffix: str) -> float | None:
+    """Best-effort audio duration probe using ffprobe (returns None if unavailable)."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
+            tmp.write(audio_bytes)
+            tmp.flush()
+            proc = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    tmp.name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            raw = (proc.stdout or "").strip()
+            if proc.returncode == 0 and raw and raw != "N/A":
+                return float(raw)
+    except Exception as exc:  # noqa: BLE001 - best-effort probe
+        logger.debug("ffprobe failed: %s", exc)
+    return None
+
+
+def _split_audio_chunks(
+    audio_bytes: bytes,
+    suffix: str,
+    chunk_sec: int = STT_CHUNK_DURATION_SEC,
+) -> list[bytes]:
+    """Transcode and split audio into <= chunk_sec MP3 segments using ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(
+            "Audio is longer than 30 seconds and ffmpeg is not installed to split it."
+        )
+    with tempfile.TemporaryDirectory(prefix="theia_stt_") as tmpdir:
+        in_path = Path(tmpdir) / f"input{suffix}"
+        in_path.write_bytes(audio_bytes)
+        out_pattern = str(Path(tmpdir) / "chunk_%03d.mp3")
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(in_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-b:a",
+                "64k",
+                "-f",
+                "segment",
+                "-segment_time",
+                str(chunk_sec),
+                out_pattern,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise ValueError("Could not process audio file. Please try recording again.")
+        chunk_files = sorted(Path(tmpdir).glob("chunk_*.mp3"))
+        if not chunk_files:
+            raise ValueError("Could not extract audio segments from recording.")
+        return [p.read_bytes() for p in chunk_files]
+
+
+def _is_duration_limit_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "30 seconds" in msg or "maximum limit" in msg or "duration exceeds" in msg
+
+
+async def _transcribe_single_call(
+    client: Any,
+    audio_bytes: bytes,
+    filename: str,
+    upload_mime: str,
+    codec: str | None,
+    language_code: str,
+) -> Any:
+    kwargs: dict[str, Any] = {
+        "file": (filename, audio_bytes, upload_mime),
+        "model": MODELS["stt"],
+        "mode": "codemix",
+        "language_code": language_code,
+    }
+    if codec:
+        kwargs["input_audio_codec"] = codec
+    return await client.speech_to_text.transcribe(**kwargs)
+
+
 async def transcribe_audio(
     audio_bytes: bytes,
     filename: str = "recording.m4a",
     content_type: str = "audio/m4a",
     language_code: str = "en-IN",
 ) -> TranscriptionResult:
-    """Transcribe voice note via `saaras:v4` (`mode="codemix"`)."""
+    """Transcribe voice note (up to 45s via ffmpeg chunking) via `saaras:v4` (`mode="codemix"`)."""
     if not audio_bytes:
         raise ValueError("Empty audio payload")
 
@@ -158,7 +368,17 @@ async def transcribe_audio(
     raw_mime = (content_type or "audio/x-m4a").split(";", 1)[0].strip().lower()
     upload_mime = "audio/x-m4a" if raw_mime == "audio/m4a" else raw_mime
     effective_lang = (language_code or "en-IN").strip() or "en-IN"
+    if effective_lang not in SARVAM_LANGUAGES:
+        effective_lang = "en-IN"
+    suffix = _guess_suffix(filename, raw_mime)
     started = time.perf_counter()
+
+    probed_sec = _probe_audio_duration_sec(audio_bytes, suffix)
+    if probed_sec is not None and probed_sec > MAX_AUDIO_DURATION_SEC + 0.75:
+        raise ValueError(
+            f"Audio is {round(probed_sec)}s long. Please keep voice notes under "
+            f"{int(MAX_AUDIO_DURATION_SEC)} seconds."
+        )
 
     with start_span(
         "stt.saaras",
@@ -168,36 +388,87 @@ async def transcribe_audio(
             "audio.content_type": upload_mime,
             "audio.codec": codec or "auto",
             "stt.language_code_hint": effective_lang,
+            "audio.probed_sec": round(probed_sec, 2) if probed_sec is not None else -1.0,
         },
     ) as span:
         client = _get_sarvam_client()
-        kwargs: dict[str, Any] = {
-            "file": (filename, audio_bytes, upload_mime),
-            "model": MODELS["stt"],
-            "mode": "codemix",
-            "language_code": effective_lang,
-        }
-        if codec:
-            kwargs["input_audio_codec"] = codec
+        chunk_count = 1
+        transcript_parts: list[str] = []
+        detected_lang: str | None = None
+        total_duration_ms = 0
 
-        response = await client.speech_to_text.transcribe(**kwargs)
+        async def _transcribe_chunked() -> None:
+            nonlocal chunk_count, detected_lang, total_duration_ms
+            chunks = _split_audio_chunks(audio_bytes, suffix, STT_CHUNK_DURATION_SEC)
+            # 2 chunks * 25s covers up to 45-50s safely
+            if len(chunks) > 2:
+                raise ValueError(
+                    f"Audio exceeds the maximum limit of {int(MAX_AUDIO_DURATION_SEC)} seconds. "
+                    "Please record a shorter thought."
+                )
+            chunk_count = len(chunks)
+            for idx, chunk_bytes in enumerate(chunks):
+                chunk_resp = await _transcribe_single_call(
+                    client,
+                    chunk_bytes,
+                    f"chunk_{idx}.mp3",
+                    "audio/mpeg",
+                    "mp3",
+                    effective_lang,
+                )
+                part = (getattr(chunk_resp, "transcript", "") or "").strip()
+                if part:
+                    transcript_parts.append(part)
+                if not detected_lang:
+                    detected_lang = getattr(chunk_resp, "language_code", None)
+                total_duration_ms += _extract_duration_ms(chunk_resp, fallback_ms=0)
+
+        if probed_sec is not None and probed_sec > 27.0:
+            await _transcribe_chunked()
+        else:
+            try:
+                response = await _transcribe_single_call(
+                    client,
+                    audio_bytes,
+                    filename,
+                    upload_mime,
+                    codec,
+                    effective_lang,
+                )
+                transcript_parts.append((getattr(response, "transcript", "") or "").strip())
+                detected_lang = getattr(response, "language_code", None)
+                total_duration_ms = _extract_duration_ms(
+                    response,
+                    fallback_ms=int((time.perf_counter() - started) * 1000),
+                )
+            except Exception as exc:
+                if _is_duration_limit_error(exc):
+                    logger.info("Audio exceeded 30s REST limit; chunking with ffmpeg (<=45s)")
+                    await _transcribe_chunked()
+                else:
+                    raise
+
         latency_ms = int((time.perf_counter() - started) * 1000)
+        transcript = " ".join(p for p in transcript_parts if p).strip()
+        duration_ms = total_duration_ms or (
+            round(probed_sec * 1000) if probed_sec is not None else latency_ms
+        )
 
-        transcript = (getattr(response, "transcript", "") or "").strip()
-        detected_lang = getattr(response, "language_code", None)
-        duration_ms = _extract_duration_ms(response, fallback_ms=latency_ms)
+        # If caller locked an explicit language (e.g. bn-IN), never report a drifting wrong code
+        final_lang = detected_lang or (effective_lang if effective_lang != "unknown" else None)
 
         set_span_attributes(
             span,
             {
                 "audio.duration_ms": duration_ms,
-                "stt.detected_lang": detected_lang or "unknown",
+                "stt.chunk_count": chunk_count,
+                "stt.detected_lang": final_lang or "unknown",
                 "stt.raw_transcript": transcript,
             },
         )
         return TranscriptionResult(
             transcript=transcript,
-            detected_lang=detected_lang,
+            detected_lang=final_lang,
             duration_ms=duration_ms,
         )
 
