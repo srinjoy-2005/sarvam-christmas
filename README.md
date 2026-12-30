@@ -1,23 +1,28 @@
-# Theia — Multilingual Voice-First Reading Companion
+# Theia
 
-**Theia** is a voice-first reading companion, chapter-locked notebook, and grounded social review studio built for the **Sarvam AI Hackathon** (*Read More Books* track).
+### Read a book. Talk it out. Post it when you're done.
 
-Speak naturally in **English or any of 22+ Indian languages** (including seamless code-mixing like Bengali + English or Hindi + English). Theia saves your thoughts without forms or nagging chat loops, plays **spoiler-free spoken chapter recaps**, recommends what to read next using **Sarvam AI**, and drafts **conversational, share-ready reviews grounded 100% in your own notes** (`0` external plot details).
+A voice-first reading companion built for the **Sarvam AI Hackathon** (*Read More Books* track).
 
----
+Most reading apps stop at tracking pages. Theia helps you turn what you thought while reading into a finished post after the last chapter—grounded strictly in your own words, with zero outside summaries or spoilers.
 
-## Key Features
 
-- **Zero-Form Voice & Live Call Intake:** Push-to-talk (`45s` chunked audio) and **bidirectional Live Voice** on both **Web** (Web Audio API `16 kHz` PCM in `web/`) and **Native Mobile** (`react-native-audio-api`).
-- **Dual Sarvam Recommendation Engine:**
-  - **Onboarding (Case 1):** Personalized picks from your chosen genres & language preference.
-  - **Post-Completion (Case 2):** *"Because you finished \<Book\>"* picks grounded in your own reading notes (`chapter <= current_chapter`) and taste traits.
-- **Anti-Annoyance Gate:** `sarvam-prism` silently saves notes unless a follow-up question scores ≥ `0.72`.
-- **Dual Memory (Anti-Spoiler):** Async Memory Router splits episodic, chapter-locked `book_memory` (`pgvector` 768-dim) from slowly evolving cross-book `user_memory` (tone/style only, `>= 0.80` write-guard).
-- **Spoken Chapter Recaps:** 45-second MP3 recaps synthesized with `bulbul:v4-flash` in native Indian voices, strictly locked to chapters you have read.
-- **Grounded Universal Post Studio:** 3-agent team (`Outliner` → `Writer` → `Grounding Critic`) generates authentic, cliché-free **Universal Posts** (ready for Letterboxd, X, LinkedIn, Instagram, or WhatsApp) with `[Ch. X]` source chips, one-tap copy, and comment-driven `v1 → v2` revisions.
-- **Reading Habit Tracker & Leaderboard:** Daily IST-aware streaks, reading sessions, share points, and multilingual badges.
-- **Sanzo Wada #156 Design System:** Warm editorial light mode using the **60 / 30 / 10 rule** — 60% Ivory Buff (`#F6EFE2` / `#FFFDF8`), 30% Deep Slate Green (`#183834` / `#122B28`), 10% Burnt Sienna (`#C24B27`) & Sanzo Ochre (`#D4A148`).
+<img width="996" height="512" alt="X(" src="https://github.com/user-attachments/assets/4a216907-aafa-48e6-b1ef-d3edafb75797" />
+
+
+## What makes it different
+
+You finish *The Lightning Thief* and want to post what you thought, without writing a generic "4/5" or pasting an AI summary. Theia takes the notes you captured chapter by chapter, lets you pick which ones to keep, and drafts a ready-to-share review or post in your own voice.
+
+## Features
+
+- **Voice capture, no forms.** Record a quick thought (up to 2:30) or start a live voice call on web or Android. Book and chapter updates happen as you speak.
+- **Built for Indian languages.** Speak naturally in English or 22+ Indian languages, including code-mixing like Hindi-English or Bengali-English.
+- **Spoiler-free by default.** Notes, recaps, and recommendations stay locked to the chapter you're on.
+- **Audio recaps.** Pick up where you left off with a short spoken recap built only from your past notes.
+- **Quiet when it should be.** Saves your thought and moves on—asks at most one optional follow-up question when it genuinely adds something.
+- **Post studio.** Include, exclude, or pin notes before drafting. Generate posts in your style, from your notes, leave a comment to revise.
+- **Next reads & streaks.** Post-book recommendations shaped by what you actually wrote, plus daily reading streaks, a leaderboard, and a 3D bookshelf on web.
 
 ---
 
@@ -30,7 +35,7 @@ Speak naturally in **English or any of 22+ Indian languages** (including seamles
 | **Anti-Annoyance Decision Gate** | `sarvam-prism` (`POST /v2/systemone`) |
 | **Memory Router, Critic & Recommender** | `deepseekv4.1-flash-1214` (Token Factory) |
 | **Embeddings** | `embeddinggemma-2` (768-dim `pgvector`) |
-| **Outliner & Writer** | `glm5.3` (Token Factory) |
+| **Outliner, Writer, Reviewer loop** | `glm5.3` (Token Factory) |
 | **Spoken Recap & Reply TTS** | `bulbul:v4-flash` (24 kHz MP3) |
 | **Translate / Transliterate / LID** | `sarvam-translate:v1` (Mayura) |
 | **Live Voice Agent** | Sarvam Samvaad (`WS /v1/voice/live`) |
@@ -43,12 +48,12 @@ Speak naturally in **English or any of 22+ Indian languages** (including seamles
 ├── backend/   # FastAPI, SQLAlchemy (asyncpg), pgvector, Sarvam AI agents, rate limiter, Arize Phoenix OTel
 ├── mobile/    # Expo Router (React Native), NativeWind, Reanimated, native Live Voice bridge
 ├── web/       # Dedicated browser layer: Web Audio API live voice, CSS micro-animations, Sanzo Wada #156 theme
-└── DESIGN.md  # Sanzo Wada #156 60-30-10 visual system tokens
+└── DESIGN.md  
 ```
 
 ---
 
-## Local Setup
+## Local Dev Setup
 
 ### Prerequisites
 - Python **3.12+** (or 3.13)
