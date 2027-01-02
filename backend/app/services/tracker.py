@@ -7,7 +7,7 @@ Scoring rules (aligned with Sarvam Hackathon leaderboard mechanics):
 - review drafted:          +10 pts
 - social share (X/etc):    +4 pts per share (capped at 5/day, resets 12:00 AM IST)
 - Indian language bonus:   +2 pts per unique Indian language (capped at 10 = 20 pts)
-- Daily active streak:     +5 pts per new active day (IST) + 15 pts bonus every 5-day streak!
+- Daily thought streak:    +5 pts per new IST day with a logged thought + 15 pts bonus every 5-day streak!
 Tie-breaker: first come, first served (total_points DESC, created_at ASC).
 """
 
@@ -126,18 +126,19 @@ async def record_activity(
         if shares_today >= SHARES_DAILY_LIMIT:
             earned = 0
 
-    # 2. Daily streak update & bonus (awarded once per new IST day)
-    last_active = user.last_active_date
-    if last_active != today_ist:
-        if last_active == today_ist - timedelta(days=1):
-            user.current_streak = int(user.current_streak or 0) + 1
-        else:
-            user.current_streak = 1
-        user.longest_streak = max(int(user.longest_streak or 0), user.current_streak)
-        user.last_active_date = today_ist
-        earned += DAILY_STREAK_POINTS
-        if user.current_streak > 0 and user.current_streak % 5 == 0:
-            earned += STREAK_5DAY_BONUS
+    # 2. Daily streak update & bonus — ONLY when user logs a thought (not reading sessions)
+    if activity_type == "thought":
+        last_active = user.last_active_date
+        if last_active != today_ist:
+            if last_active == today_ist - timedelta(days=1):
+                user.current_streak = int(user.current_streak or 0) + 1
+            else:
+                user.current_streak = 1
+            user.longest_streak = max(int(user.longest_streak or 0), user.current_streak)
+            user.last_active_date = today_ist
+            earned += DAILY_STREAK_POINTS
+            if user.current_streak > 0 and user.current_streak % 5 == 0:
+                earned += STREAK_5DAY_BONUS
 
     # 3. Unique Indian language diversity bonus (+2 pts each, up to 10 languages)
     norm_lang = _normalize_lang_code(language_code)
@@ -249,6 +250,25 @@ async def get_tracker_summary(
         for row in logs[:15]
     ]
 
+    # Compute 140-day (20-week) daily thought heatmap counts in IST
+    heatmap_start = today_ist - timedelta(days=139)
+    daily_counts: dict[str, int] = {}
+    for row in logs:
+        if row.activity_type != "thought" or not row.created_at:
+            continue
+        r_ts = row.created_at
+        if r_ts.tzinfo is None:
+            r_ts = r_ts.replace(tzinfo=UTC)
+        r_day = r_ts.astimezone(IST).date()
+        if heatmap_start <= r_day <= today_ist:
+            key = r_day.isoformat()
+            daily_counts[key] = daily_counts.get(key, 0) + 1
+
+    daily_thoughts = [
+        {"date": (heatmap_start + timedelta(days=offset)).isoformat(), "count": daily_counts.get((heatmap_start + timedelta(days=offset)).isoformat(), 0)}
+        for offset in range(140)
+    ]
+
     return {
         "current_streak": current_streak,
         "longest_streak": int(user.longest_streak or 0),
@@ -264,6 +284,7 @@ async def get_tracker_summary(
         "languages_used": langs,
         "books_read": books_read,
         "thoughts_count": thoughts_count,
+        "daily_thoughts": daily_thoughts,
         "recent_activities": recent_items,
     }
 

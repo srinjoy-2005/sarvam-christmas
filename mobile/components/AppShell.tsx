@@ -2,7 +2,6 @@ import { useRouter } from 'expo-router';
 import {
   AudioWaveform,
   BookMarked,
-  Home,
   Mic,
   Trophy,
   User,
@@ -176,37 +175,18 @@ export function AppShell({
           }}
         >
           <Pressable
-            onPress={() => router.replace('/')}
-            className="flex-1 min-w-0 items-center gap-1 py-1"
-          >
-            <Home
-              size={20}
-              color={activeTab === 'home' ? '#005552' : '#67635C'}
-              strokeWidth={activeTab === 'home' ? 2.2 : 1.8}
-            />
-            <Text
-              numberOfLines={1}
-              className={`font-label text-[10px] ${
-                activeTab === 'home' ? 'text-primary' : 'text-ink-2'
-              }`}
-            >
-              Home
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/shelf')}
+            onPress={() => router.replace('/shelf')}
             className="flex-1 min-w-0 items-center gap-1 py-1"
           >
             <BookMarked
               size={20}
-              color={activeTab === 'shelf' ? '#005552' : '#67635C'}
-              strokeWidth={activeTab === 'shelf' ? 2.2 : 1.8}
+              color={activeTab === 'shelf' || activeTab === 'home' ? '#005552' : '#67635C'}
+              strokeWidth={activeTab === 'shelf' || activeTab === 'home' ? 2.2 : 1.8}
             />
             <Text
               numberOfLines={1}
               className={`font-label text-[10px] ${
-                activeTab === 'shelf' ? 'text-primary' : 'text-ink-2'
+                activeTab === 'shelf' || activeTab === 'home' ? 'text-primary' : 'text-ink-2'
               }`}
             >
               Shelf

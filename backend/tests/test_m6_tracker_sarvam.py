@@ -221,6 +221,15 @@ async def test_tracker_scoring_streak_bonus_and_share_cap():
     assert summary["shares_today"] == 5
     assert summary["shares_daily_limit"] == 5
     assert summary["language_points"] == 20
+    assert len(summary["daily_thoughts"]) == 140
+    thought_days = [d for d in summary["daily_thoughts"] if d["count"] > 0]
+    assert len(thought_days) == 5
+    assert all(d["count"] == 1 for d in thought_days)
+
+    # Reading session on day 6 must NOT increment the thought-based streak
+    day6 = base_ist + timedelta(days=5)
+    await record_activity(db, u.id, "reading_session", minutes=20, now=day6)
+    assert u.current_streak == 5
 
 
 @pytest.mark.asyncio

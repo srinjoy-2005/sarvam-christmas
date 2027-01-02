@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import {
   AudioWaveform,
   ChevronDown,
+  Lock,
   Mic,
   MicOff,
   PhoneOff,
@@ -211,7 +212,7 @@ export default function LiveVoiceScreen() {
   const sessionRef = useRef<LiveVoiceSession | null>(null);
   const audioLevel = useSharedValue(0);
 
-  const { token, activeBook, refreshBootstrap } = useTheiaStore();
+  const { token, isGuest, signOut, activeBook, refreshBootstrap } = useTheiaStore();
 
   const supported = isLiveVoiceSupported();
   const [connState, setConnState] = useState<LiveConnectionState>('idle');
@@ -234,7 +235,7 @@ export default function LiveVoiceScreen() {
   }, [audioLevel]);
 
   const startSession = useCallback(async () => {
-    if (!supported) return;
+    if (!supported || isGuest) return;
     if (!token) {
       setErrorMsg('Please sign in first to start a live voice conversation.');
       setConnState('error');
@@ -283,7 +284,7 @@ export default function LiveVoiceScreen() {
   }, [supported, token, activeBook?.id, stopSession, refreshBootstrap, audioLevel]);
 
   useEffect(() => {
-    if (supported) {
+    if (supported && !isGuest) {
       void startSession();
     }
     return () => {
@@ -292,6 +293,65 @@ export default function LiveVoiceScreen() {
     // Run once on mount; manual restart uses startSession directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (isGuest) {
+    return (
+      <SafeAreaView className="flex-1 bg-background" edges={['top', 'bottom']}>
+        <View
+          className="flex-1 px-gutter-lg pt-gutter-sm pb-gutter-xl justify-between w-full self-center"
+          style={Platform.OS === 'web' ? { maxWidth: 640 } : undefined}
+        >
+          <View className="flex-row items-center justify-between">
+            <BackButton size={38} label="Back" />
+            <HomeButton size={36} />
+          </View>
+
+          <View className="bg-surface border border-line rounded-2xl p-7 items-center gap-4">
+            <View className="w-16 h-16 rounded-full bg-terracotta-soft border border-terracotta/30 items-center justify-center">
+              <Lock size={26} color="#B84E1E" strokeWidth={2} />
+            </View>
+            <View className="px-3 py-1 rounded-full" style={{ backgroundColor: '#FBF1D6' }}>
+              <Text className="font-mono-bold text-[10px] text-ink uppercase">
+                Guest Mode
+              </Text>
+            </View>
+            <Text className="font-headline text-headline-md text-ink text-center">
+              Sign in to use Live Voice
+            </Text>
+            <Text className="font-body text-body-md text-ink-2 text-center leading-[22px]">
+              Real-time Live Voice conversations require a free Theia account. In Guest Mode, you can still log thoughts with the Classic Mic and draft reviews on finished classics.
+            </Text>
+
+            <View className="w-full gap-2.5 pt-2">
+              <Pressable
+                onPress={async () => {
+                  await signOut();
+                  router.replace('/');
+                }}
+                className="w-full py-3.5 rounded-xl bg-primary items-center justify-center active:opacity-90"
+              >
+                <Text className="font-label text-label-lg text-on-primary">
+                  Sign In / Create Account
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.replace('/capture')}
+                className="w-full py-3 rounded-xl bg-terracotta-soft border border-terracotta/35 flex-row items-center justify-center gap-2 active:opacity-90"
+              >
+                <Mic size={16} color="#7A2F0D" strokeWidth={2.2} />
+                <Text className="font-label text-label-md text-on-terracotta-soft">
+                  Use Classic Mic Instead
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const toggleMute = () => {
     const next = !muted;

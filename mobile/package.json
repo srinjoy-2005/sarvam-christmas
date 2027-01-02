@@ -15,6 +15,7 @@
     "@expo-google-fonts/fraunces": "^0.2.3",
     "@expo-google-fonts/jetbrains-mono": "^0.2.3",
     "@sarvam/voice-agents-sdk": "^0.0.42",
+    "driver.js": "^1.14.0",
     "expo": "~58.1.5",
     "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",

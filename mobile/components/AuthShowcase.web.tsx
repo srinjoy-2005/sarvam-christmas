@@ -730,6 +730,7 @@ interface AnimatedAuthCardProps {
   canSubmit: boolean;
   error: string | null;
   onSubmit: () => void;
+  onTryGuest?: () => void;
 }
 
 /**
@@ -755,6 +756,7 @@ export function AnimatedAuthCard({
   canSubmit,
   error,
   onSubmit,
+  onTryGuest,
 }: AnimatedAuthCardProps) {
   const reduced = useReducedMotion();
   const [focusedField, setFocusedField] = useState<
@@ -1177,6 +1179,34 @@ export function AnimatedAuthCard({
             </>
           )}
         </EditorialPress>
+
+        {onTryGuest && (
+          <View style={{ rowGap: 12 }}>
+            <View className="flex-row items-center gap-3">
+              <View className="flex-1 h-[1px] bg-line" />
+              <Text className="font-mono text-[10px] uppercase tracking-[0.8px] text-muted">
+                or explore without signing up
+              </Text>
+              <View className="flex-1 h-[1px] bg-line" />
+            </View>
+            <EditorialPress
+              onPress={onTryGuest}
+              accessibilityLabel="Try it out as a guest"
+              style={{ minHeight: 50, borderRadius: 12 }}
+              className={`flex-row items-center justify-center gap-2 bg-terracotta-soft border border-terracotta/35 px-4 ${
+                isWeb ? 'web-magnetic' : ''
+              }`}
+            >
+              <Text className="font-label text-label-lg text-on-terracotta-soft">
+                Try it out
+              </Text>
+              <ArrowRight size={16} color="#7A2F0D" strokeWidth={2.2} />
+            </EditorialPress>
+            <Text className="font-body text-[12px] text-ink-2 text-center">
+              Opens a guest shelf with classic books, sample thoughts &amp; review drafts.
+            </Text>
+          </View>
+        )}
       </Animated.View>
     </View>
   );

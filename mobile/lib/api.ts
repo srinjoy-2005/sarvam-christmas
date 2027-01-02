@@ -240,6 +240,7 @@ export interface ApiTrackerSummary {
   languages_used: string[];
   books_read: number;
   thoughts_count: number;
+  daily_thoughts?: { date: string; count: number }[];
   recent_activities: ApiActivityLog[];
 }
 
@@ -480,6 +481,10 @@ export function mapTrackerSummary(raw: ApiTrackerSummary): TrackerSummary {
     languagesUsed: raw.languages_used ?? [],
     booksRead: raw.books_read ?? 0,
     thoughtsCount: raw.thoughts_count ?? 0,
+    dailyThoughts: (raw.daily_thoughts ?? []).map((d) => ({
+      date: d.date,
+      count: d.count ?? 0,
+    })),
     recentActivities: (raw.recent_activities ?? []).map((a) => ({
       id: a.id,
       activityType: a.activity_type,

@@ -1,8 +1,8 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useRouter } from 'expo-router';
-import { Pause, Play, ShieldCheck } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pause, Play, ShieldCheck, Volume2 } from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackButton } from '../components/BackButton';
 import { SourceChip } from '../components/Badges';
@@ -25,10 +25,82 @@ export default function RecapSheetScreen() {
   const [error, setError] = useState<string | null>(null);
   const [speedIdx, setSpeedIdx] = useState(0);
 
+  // Web Speech API fallback when audioUri is null (e.g. Guest Mode / local playback)
+  const [speechPlaying, setSpeechPlaying] = useState(false);
+  const [speechSegmentIdx, setSpeechSegmentIdx] = useState<number>(0);
+  const [speechElapsed, setSpeechElapsed] = useState<number>(0);
+  const speechActiveRef = useRef(false);
+
   const recap = activeBook ? recaps[activeBook.id] ?? null : null;
   const player = useAudioPlayer(recap?.audioUri ?? null);
   const status = useAudioPlayerStatus(player);
   const speed = SPEEDS[speedIdx];
+
+  const hasWebSpeech =
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    typeof window.speechSynthesis !== 'undefined';
+  const usingSpeechFallback = Boolean(recap && !recap.audioUri && hasWebSpeech);
+  const canPlay = Boolean(recap?.audioUri || usingSpeechFallback);
+
+  const stopSpeech = useCallback(() => {
+    speechActiveRef.current = false;
+    setSpeechPlaying(false);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speech synthesis errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+    };
+  }, [stopSpeech]);
+
+  useEffect(() => {
+    if (!speechPlaying || !recap) return;
+    const timer = setInterval(() => {
+      setSpeechElapsed((prev) => Math.min(recap.durationSeconds, prev + 0.5 * speed));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [speechPlaying, recap, speed]);
+
+  const speakFromIndex = useCallback(
+    (startIdx: number, rate: number) => {
+      if (!recap || !hasWebSpeech) return;
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      if (startIdx >= recap.segments.length) {
+        speechActiveRef.current = false;
+        setSpeechPlaying(false);
+        setSpeechElapsed(recap.durationSeconds);
+        return;
+      }
+      speechActiveRef.current = true;
+      setSpeechPlaying(true);
+      setSpeechSegmentIdx(startIdx);
+      setSpeechElapsed(recap.segments[startIdx]?.startSec ?? 0);
+
+      const seg = recap.segments[startIdx];
+      const utter = new SpeechSynthesisUtterance(seg.text);
+      utter.rate = rate;
+      utter.lang = 'en-IN';
+      utter.onend = () => {
+        if (!speechActiveRef.current) return;
+        speakFromIndex(startIdx + 1, rate);
+      };
+      utter.onerror = () => {
+        speechActiveRef.current = false;
+        setSpeechPlaying(false);
+      };
+      synth.speak(utter);
+    },
+    [recap, hasWebSpeech]
+  );
 
   useEffect(() => {
     if (!activeBook || recap || activeBook.thoughtCount === 0) return;
@@ -49,46 +121,81 @@ export default function RecapSheetScreen() {
     };
   }, [activeBook, recap, generateRecap]);
 
+  const isPlaying = usingSpeechFallback ? speechPlaying : status.playing;
   const totalSec =
-    status.duration > 0 ? status.duration : recap?.durationSeconds ?? 1;
-  const positionSec = status.currentTime ?? 0;
-  const progressPct = Math.min(100, (positionSec / totalSec) * 100);
+    !usingSpeechFallback && status.duration > 0
+      ? status.duration
+      : recap?.durationSeconds ?? 1;
+  const positionSec = usingSpeechFallback ? speechElapsed : status.currentTime ?? 0;
+  const progressPct = Math.min(100, (positionSec / Math.max(1, totalSec)) * 100);
 
   const togglePlay = () => {
-    if (!recap?.audioUri) return;
-    if (status.playing) {
-      player.pause();
-    } else {
-      player.setPlaybackRate(speed);
-      player.play();
+    if (recap?.audioUri) {
+      if (status.playing) {
+        player.pause();
+      } else {
+        player.setPlaybackRate(speed);
+        player.play();
+      }
+      return;
+    }
+    if (usingSpeechFallback && recap) {
+      if (speechPlaying) {
+        stopSpeech();
+      } else {
+        const startIdx =
+          speechSegmentIdx >= recap.segments.length ? 0 : speechSegmentIdx;
+        speakFromIndex(startIdx, speed);
+      }
     }
   };
 
   const cycleSpeed = () => {
     const nextIdx = (speedIdx + 1) % SPEEDS.length;
     setSpeedIdx(nextIdx);
+    const nextRate = SPEEDS[nextIdx];
     if (recap?.audioUri) {
-      player.setPlaybackRate(SPEEDS[nextIdx]);
+      player.setPlaybackRate(nextRate);
+    } else if (usingSpeechFallback && speechPlaying) {
+      speakFromIndex(speechSegmentIdx, nextRate);
     }
   };
 
   const seekBy = (delta: number) => {
-    if (!recap?.audioUri) return;
-    void player.seekTo(Math.max(0, Math.min(totalSec, positionSec + delta)));
+    if (recap?.audioUri) {
+      void player.seekTo(Math.max(0, Math.min(totalSec, positionSec + delta)));
+      return;
+    }
+    if (usingSpeechFallback && recap) {
+      const nextIdx = Math.max(
+        0,
+        Math.min(recap.segments.length - 1, speechSegmentIdx + (delta < 0 ? -1 : 1))
+      );
+      if (speechPlaying) {
+        speakFromIndex(nextIdx, speed);
+      } else {
+        setSpeechSegmentIdx(nextIdx);
+        setSpeechElapsed(recap.segments[nextIdx]?.startSec ?? 0);
+      }
+    }
   };
 
   const closeSheet = () => {
+    stopSpeech();
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/');
+      router.replace(Platform.OS === 'web' ? '/shelf' : '/');
     }
   };
 
   if (!activeBook) {
     return (
-      <SafeAreaView className="flex-1 bg-ink/30 justify-end">
-        <View className="bg-surface rounded-t-xl p-gutter-xl gap-gutter-md">
+      <SafeAreaView className="flex-1 bg-ink/30 justify-end items-center">
+        <View
+          className="bg-surface rounded-t-xl p-gutter-xl gap-gutter-md w-full"
+          style={Platform.OS === 'web' ? { maxWidth: 720 } : undefined}
+        >
           <View className="flex-row items-center justify-between gap-gutter-sm">
             <Text className="font-headline text-headline-md text-ink flex-1 min-w-0">
               Select a book first
@@ -107,13 +214,14 @@ export default function RecapSheetScreen() {
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-ink/30 justify-end" edges={['top']}>
-      {/* Tappable backdrop + dimmed home context preview */}
+    <SafeAreaView className="flex-1 bg-ink/30 justify-end items-center" edges={['top']}>
+      {/* Tappable backdrop + dimmed context preview */}
       <Pressable
         onPress={closeSheet}
-        className="px-gutter-lg pt-gutter-md pb-gutter-md"
+        className="px-gutter-lg pt-gutter-md pb-gutter-md w-full"
+        style={Platform.OS === 'web' ? { maxWidth: 720 } : undefined}
       >
-        <View className="bg-inverse rounded-lg p-gutter-lg items-center gap-gutter-xs border border-line/20">
+        <View className="bg-inverse rounded-xl p-gutter-lg items-center gap-gutter-xs border border-line/20">
           <Text className="font-mono-bold text-[11px] tracking-[0.8px] text-on-inverse">
             — AUDIO RECAP —
           </Text>
@@ -128,8 +236,9 @@ export default function RecapSheetScreen() {
 
       {/* Bottom Sheet */}
       <View
-        className="flex-1 bg-surface border-t border-x border-line rounded-t-xl px-gutter-xl pt-gutter-md pb-gutter-xl justify-between"
+        className="flex-1 bg-surface border-t border-x border-line rounded-t-2xl px-gutter-xl pt-gutter-md pb-gutter-xl justify-between w-full"
         style={{
+          maxWidth: Platform.OS === 'web' ? 720 : undefined,
           shadowColor: '#172726',
           shadowOpacity: 0.12,
           shadowRadius: 16,
@@ -153,14 +262,24 @@ export default function RecapSheetScreen() {
                 Your Recap · Up to Ch. {activeBook.currentChapter}
               </Text>
               {recap && (
-                <View className="flex-row items-center gap-1.5 px-gutter-md py-1 rounded-full bg-success-soft self-start max-w-full">
-                  <ShieldCheck size={14} color="#1B5E37" strokeWidth={2.2} />
-                  <Text
-                    className="font-label text-label-sm text-on-success-soft"
-                    style={{ flexShrink: 1 }}
-                  >
-                    From {recap.noteCount} of your notes
-                  </Text>
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <View className="flex-row items-center gap-1.5 px-gutter-md py-1 rounded-full bg-success-soft self-start max-w-full">
+                    <ShieldCheck size={14} color="#1B5E37" strokeWidth={2.2} />
+                    <Text
+                      className="font-label text-label-sm text-on-success-soft"
+                      style={{ flexShrink: 1 }}
+                    >
+                      From {recap.noteCount} of your notes
+                    </Text>
+                  </View>
+                  {usingSpeechFallback && (
+                    <View className="flex-row items-center gap-1 px-2.5 py-1 rounded-full bg-primary-soft">
+                      <Volume2 size={12} color="#004340" />
+                      <Text className="font-mono-bold text-[10px] text-on-primary-soft">
+                        LOCAL VOICE PREVIEW
+                      </Text>
+                    </View>
+                  )}
                 </View>
               )}
             </View>
@@ -179,7 +298,7 @@ export default function RecapSheetScreen() {
                 No thoughts yet for a recap
               </Text>
               <Text className="font-body text-body-sm text-ink-2 text-center">
-                Capture a thought or two up to Chapter {activeBook.currentChapter}, and I’ll synthesize a spoiler-free spoken recap strictly from your own notes.
+                Log a thought for Chapter {activeBook.currentChapter} to play an audio recap.
               </Text>
               <Pressable
                 onPress={() => {
@@ -194,7 +313,7 @@ export default function RecapSheetScreen() {
             </View>
           )}
 
-          {loading && (
+          {loading && !recap && (
             <View className="py-gutter-xl items-center gap-gutter-sm">
               <ActivityIndicator color="#B84E1E" size="large" />
               <Text className="font-body text-body-md text-ink-2">
@@ -225,15 +344,18 @@ export default function RecapSheetScreen() {
             </View>
           )}
 
-          {recap?.segments.map((seg) => {
-            const isActive =
-              positionSec >= seg.startSec && positionSec < seg.endSec;
+          {recap?.segments.map((seg, idx) => {
+            const isActive = usingSpeechFallback
+              ? speechPlaying && speechSegmentIdx === idx
+              : positionSec >= seg.startSec && positionSec < seg.endSec;
             return (
               <Pressable
                 key={seg.id}
                 onPress={() => {
                   if (recap.audioUri) {
                     void player.seekTo(seg.startSec);
+                  } else if (usingSpeechFallback) {
+                    speakFromIndex(idx, speed);
                   }
                 }}
                 className={
@@ -281,13 +403,13 @@ export default function RecapSheetScreen() {
 
             <Pressable
               onPress={togglePlay}
-              disabled={!recap?.audioUri}
-              accessibilityLabel={status.playing ? 'Pause recap' : 'Play recap'}
+              disabled={!canPlay}
+              accessibilityLabel={isPlaying ? 'Pause recap' : 'Play recap'}
               className={`w-12 h-12 rounded-full items-center justify-center ${
-                recap?.audioUri ? 'bg-terracotta' : 'bg-line'
+                canPlay ? 'bg-terracotta' : 'bg-line'
               }`}
             >
-              {status.playing ? (
+              {isPlaying ? (
                 <Pause size={22} color="#FFFFFF" fill="#FFFFFF" />
               ) : (
                 <Play size={22} color="#FFFFFF" fill="#FFFFFF" />

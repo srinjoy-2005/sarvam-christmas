@@ -742,7 +742,7 @@ export default function DraftReviewStudioScreen() {
                 {includedNoteCount === 1 ? 'note' : 'notes'}...
               </Text>
               <Text className="font-body text-body-sm text-ink-2 text-center">
-                Synthesizing strictly from your staged thoughts — 0 external spoilers.
+                Drafting from your notes…
               </Text>
             </View>
           ) : (
@@ -754,7 +754,7 @@ export default function DraftReviewStudioScreen() {
               </Text>
               <Text className="font-body text-body-sm text-ink-2 text-center">
                 {includedNoteCount > 0
-                  ? `You have ${includedNoteCount} staged ${includedNoteCount === 1 ? 'thought' : 'thoughts'}. Tap below to synthesize a grounded v1 post with zero external spoilers.`
+                  ? `Generate a v1 draft from your ${includedNoteCount} staged ${includedNoteCount === 1 ? 'note' : 'notes'}.`
                   : 'Add at least one thought in Stage Review first, then return here to generate your grounded v1 post.'}
               </Text>
               <Pressable

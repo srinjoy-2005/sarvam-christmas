@@ -314,7 +314,7 @@ export function PostCompletionRecModal({
                   </View>
                   <View className="bg-surface border border-line rounded-lg p-3.5 gap-1">
                     <Text className="font-mono-bold text-[10px] tracking-[0.8px] text-muted uppercase">
-                      About this book (spoiler-free)
+                      About
                     </Text>
                     <Text className="font-body text-body-sm text-ink-2 leading-[20px]">
                       {selectedBook.brief?.trim()

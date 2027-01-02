@@ -23,6 +23,7 @@ export interface AuthScreenProps {
   canSubmit: boolean;
   error: string | null;
   onSubmit: () => void;
+  onTryGuest?: () => void;
 }
 
 /**

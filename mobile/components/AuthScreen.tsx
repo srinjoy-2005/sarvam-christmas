@@ -46,6 +46,7 @@ export interface AuthScreenProps {
   canSubmit: boolean;
   error: string | null;
   onSubmit: () => void;
+  onTryGuest?: () => void;
 }
 
 const MOBILE_SAMPLES = [
@@ -139,6 +140,7 @@ export function AuthScreen({
   canSubmit,
   error,
   onSubmit,
+  onTryGuest,
 }: AuthScreenProps) {
   const reduced = useReducedMotion();
   const [trackWidth, setTrackWidth] = useState(0);
@@ -654,6 +656,29 @@ export function AuthScreen({
                 </>
               )}
             </EditorialPress>
+
+            {onTryGuest && (
+              <View style={{ rowGap: 10 }}>
+                <View className="flex-row items-center gap-3">
+                  <View className="flex-1 h-[1px] bg-line" />
+                  <Text className="font-mono text-[10px] uppercase tracking-[0.8px] text-muted">
+                    or explore first
+                  </Text>
+                  <View className="flex-1 h-[1px] bg-line" />
+                </View>
+                <EditorialPress
+                  onPress={onTryGuest}
+                  accessibilityLabel="Try it out as a guest"
+                  style={{ minHeight: 50, borderRadius: 12 }}
+                  className="flex-row items-center justify-center gap-2 bg-terracotta-soft border border-terracotta/35 px-4"
+                >
+                  <Text className="font-label text-label-md text-on-terracotta-soft">
+                    Try it out
+                  </Text>
+                  <ArrowRight size={15} color="#7A2F0D" strokeWidth={2.2} />
+                </EditorialPress>
+              </View>
+            )}
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>

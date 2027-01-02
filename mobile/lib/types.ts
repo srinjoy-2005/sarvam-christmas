@@ -121,6 +121,11 @@ export interface ActivityLogItem {
   createdAt: string | null;
 }
 
+export interface DailyThoughtCount {
+  date: string;
+  count: number;
+}
+
 export interface TrackerSummary {
   currentStreak: number;
   longestStreak: number;
@@ -136,6 +141,7 @@ export interface TrackerSummary {
   languagesUsed: string[];
   booksRead: number;
   thoughtsCount: number;
+  dailyThoughts?: DailyThoughtCount[];
   recentActivities: ActivityLogItem[];
 }
 

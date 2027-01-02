@@ -38,6 +38,7 @@ import { AppShell } from '../components/AppShell';
 import { MonoBadge } from '../components/Badges';
 import { BookCover } from '../components/BookCover';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { LibraryLoadingScreen } from '../components/LibraryLoadingScreen';
 import { useLogoAnimation } from '../components/LogoAnimationModal';
 import { MicToSpecsOverlay } from '../components/MicToSpecsMorph';
 import {
@@ -68,12 +69,15 @@ export default function AgentHomeScreen() {
   const {
     authReady,
     isAuthenticated,
+    isGuest,
+    enterGuestMode,
     needsOnboarding,
     isLoading,
     error,
     clearError,
     signIn,
     register,
+    signOut,
     refreshBootstrap,
     books,
     activeBook,
@@ -136,10 +140,14 @@ export default function AgentHomeScreen() {
     }
   };
 
-  // Redirect newly registered users into the 3-step onboarding flow
+  // Redirect newly registered users into the 3-step onboarding flow,
+  // and send authenticated users straight to the unified Shelf (no old Desk view).
   useEffect(() => {
-    if (authReady && isAuthenticated && needsOnboarding) {
+    if (!authReady || !isAuthenticated) return;
+    if (needsOnboarding) {
       router.replace('/onboarding');
+    } else {
+      router.replace('/shelf');
     }
   }, [authReady, isAuthenticated, needsOnboarding, router]);
 
@@ -236,12 +244,8 @@ export default function AgentHomeScreen() {
   const visibleNotes = bookNotes.slice(0, visibleNotesLimit);
   const remainingNotesCount = Math.max(0, bookNotes.length - visibleNotes.length);
 
-  if (!authReady || (isAuthenticated && needsOnboarding)) {
-    return (
-      <SafeAreaView className="flex-1 bg-background items-center justify-center">
-        <ActivityIndicator color="#005552" size="large" />
-      </SafeAreaView>
-    );
+  if (!authReady || isAuthenticated) {
+    return <LibraryLoadingScreen label="Opening your study…" />;
   }
 
   // ---------------------------------------------------------------------------
@@ -273,6 +277,10 @@ export default function AgentHomeScreen() {
         canSubmit={canSubmit}
         error={error}
         onSubmit={() => void handleAuthSubmit()}
+        onTryGuest={() => {
+          enterGuestMode();
+          router.replace('/shelf');
+        }}
       />
     );
   }
@@ -286,6 +294,10 @@ export default function AgentHomeScreen() {
   };
 
   const handleCreateBook = async () => {
+    if (isGuest) {
+      setCreateBookError('Sign in to add new books to your shelf.');
+      return;
+    }
     const title = newBookTitle.trim();
     if (!title || creatingBook) return;
     const ch = Math.max(1, parseInt(newBookChapter, 10) || 1);
@@ -1232,12 +1244,29 @@ export default function AgentHomeScreen() {
 
       <ConfirmDeleteModal
         visible={Boolean(bookPendingDelete)}
-        title={bookPendingDelete ? `Delete “${bookPendingDelete.title}”?` : 'Delete book?'}
-        subtitle="This permanently removes this book, all of its saved thoughts, and any generated drafts."
-        confirmLabel="Delete Book"
+        title={
+          isGuest
+            ? 'Sign in to remove books'
+            : bookPendingDelete
+            ? `Delete “${bookPendingDelete.title}”?`
+            : 'Delete book?'
+        }
+        subtitle={
+          isGuest
+            ? 'Adding or removing books requires a free Theia account. Your Guest shelf stays pre-loaded with classics.'
+            : 'This permanently removes this book, all of its saved thoughts, and any generated drafts.'
+        }
+        confirmLabel={isGuest ? 'Sign In / Sign Up' : 'Delete Book'}
         busy={deletingBook}
         onCancel={() => setBookPendingDelete(null)}
-        onConfirm={() => void handleConfirmDeleteBook()}
+        onConfirm={() => {
+          if (isGuest) {
+            setBookPendingDelete(null);
+            void signOut().then(() => router.replace('/'));
+          } else {
+            void handleConfirmDeleteBook();
+          }
+        }}
       />
     </AppShell>
   );

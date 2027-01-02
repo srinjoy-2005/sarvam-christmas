@@ -260,6 +260,11 @@ class ActivityLogOut(BaseModel):
     created_at: datetime | None = None
 
 
+class DailyThoughtCount(BaseModel):
+    date: str
+    count: int = 0
+
+
 class TrackerSummaryOut(BaseModel):
     current_streak: int = 0
     longest_streak: int = 0
@@ -275,6 +280,7 @@ class TrackerSummaryOut(BaseModel):
     languages_used: list[str] = Field(default_factory=list)
     books_read: int = 0
     thoughts_count: int = 0
+    daily_thoughts: list[DailyThoughtCount] = Field(default_factory=list)
     recent_activities: list[ActivityLogOut] = Field(default_factory=list)
 
 
